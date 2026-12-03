@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Paris after dark — Seine & Eiffel Tower</title>
+<style>
+:root{--paris-brightness: 1.2;--paris-reading-shade:.05;--paris-speed:1}
+html{min-height:100%;background:#040a15}body{margin:0;min-height:100vh;isolation:isolate;color:#fff;font-family:system-ui,sans-serif}
+#paris-background{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:linear-gradient(#030816,#132238 60%,#07101a)}
+#paris-background canvas{display:block;width:100%;height:100%;filter:brightness(var(--paris-brightness))}
+#paris-background::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 48%,transparent 30%,rgba(1,4,10,.24) 100%),rgba(0,0,0,var(--paris-reading-shade));pointer-events:none}
+#paris-error{position:absolute;bottom:16px;left:16px;right:16px;color:#b4becd;font:12px system-ui;display:none}
+</style>
+</head>
+<body>
+<div id="paris-background" aria-hidden="true"><div id="paris-error"></div></div>
+<!-- Put your website content here. The scene never intercepts mouse/touch input. -->
+<script type="module">
+let THREE;
+try { THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js'); } catch (error) { const message=document.getElementById('paris-error');message.textContent='Unable to load Three.js. Check your internet connection.';message.style.display='block';throw error; }
+
+const SETTINGS={fps:30, pixelRatio:1.6, reflectionScale:.65, bloom:.28, exposure:.84, speed:1, sparkle:true, beam:false};
+const host=document.getElementById('paris-background');
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mix=(a,b,t)=>a+(b-a)*t;
+let seed=18271889;
+function rand(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296;}
+const range=(a,b)=>mix(a,b,rand());
+const pick=a=>a[Math.floor(rand()*a.length)];
+const TAU=Math.PI*2;
+const GROUND=8, WATER=0, BANK=166, PLINTH_HEIGHT=2.2, BASE=GROUND+PLINTH_HEIGHT, TOWER_HEIGHT=330;
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});}catch(e){document.getElementById('paris-error').textContent='WebGL is unavailable on this device.';document.getElementById('paris-error').style.display='block';throw e;}
+renderer.setClearColor(0x050b15);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.NoToneMapping;
+host.prepend(renderer.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0x080f20,.00074);
+const camera=new THREE.PerspectiveCamera(40,1,1,6500);
+const mirrorCamera=new THREE.PerspectiveCamera(40,1,1,6500);
+const cameraTarget=V();
+const ambient=new THREE.HemisphereLight(0x8aa7db,0x28251f,.31);scene.add(ambient);
+const moonLight=new THREE.DirectionalLight(0x9fb6dc,.58);moonLight.position.set(-320,450,-200);scene.add(moonLight);
+const warmFill=new THREE.DirectionalLight(0xffb352,.20);warmFill.position.set(150,70,180);scene.add(warmFill);
+
+// All repeated architecture is batched into instanced meshes. Units are metres.
+const cube=new THREE.BoxGeometry(1,1,1), ico=new THREE.IcosahedronGeometry(1,1), cylinder=new THREE.CylinderGeometry(1,1,1,8);
+const batches=new Map(), dummy=new THREE.Object3D(), up=V(0,1,0), direction=V(), q=new THREE.Quaternion();
+function mat(color,emissive=0,emissiveIntensity=0,roughness=.83){return new THREE.MeshStandardMaterial({color,emissive,emissiveIntensity,roughness,metalness:0});}
+function basic(color){return new THREE.MeshBasicMaterial({color});}
+function batch(geometry,material,position,scale,rotation){
+ const key=geometry.uuid+material.uuid;let b=batches.get(key);if(!b){b={geometry,material,matrices:[]};batches.set(key,b);}
+ dummy.position.copy(position);dummy.scale.copy(scale);if(rotation?.isQuaternion)dummy.quaternion.copy(rotation);else dummy.rotation.set(rotation?.x||0,rotation?.y||0,rotation?.z||0);dummy.updateMatrix();b.matrices.push(dummy.matrix.clone());
+}
+function box(material,x,y,z,w,h,d,ry=0){batch(cube,material,V(x,y,z),V(w,h,d),{y:ry});}
+function beam(a,b,width,material,depth=width){direction.subVectors(b,a);const l=direction.length();if(l<.001)return;q.setFromUnitVectors(up,direction.multiplyScalar(1/l));batch(cube,material,a.clone().add(b).multiplyScalar(.5),V(width,l,depth),q);}
+function flush(){for(const b of batches.values()){const mesh=new THREE.InstancedMesh(b.geometry,b.material,b.matrices.length);b.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);}batches.clear();}
+function mesh(geometry,material,x,y,z){const o=new THREE.Mesh(geometry,material);o.position.set(x,y,z);scene.add(o);return o;}
+function pointLight(color,intensity,distance,x,y,z){const l=new THREE.PointLight(color,intensity,distance,2);l.position.set(x,y,z);scene.add(l);return l;}
+
+// Procedural surface textures (no remote images).
+function canvasTexture(draw,size=128){const c=document.createElement('canvas');c.width=c.height=size;draw(c.getContext('2d'),size);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;}
+function tiledTexture(base,lines,style){const t=canvasTexture((c,s)=>{c.fillStyle=base;c.fillRect(0,0,s,s);for(let i=0;i<2400;i++){c.fillStyle=rand()<.5?'rgba(0,0,0,.10)':'rgba(255,255,255,.06)';c.fillRect(rand()*s,rand()*s,range(.5,3),range(.5,3));}if(style==='stone'){c.strokeStyle=lines;c.lineWidth=1;for(let y=0;y<s;y+=32){c.beginPath();c.moveTo(0,y);c.lineTo(s,y);c.stroke();for(let x=-32;x<s;x+=64){let xx=x+(y/32%2)*32;c.beginPath();c.moveTo(xx,y);c.lineTo(xx,y+32);c.stroke();}}}});t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return t;}
+function groundPlane(w,d,x,z,y,base,style,repeatX,repeatZ){const t=tiledTexture(base,'rgba(20,18,15,.38)',style);t.repeat.set(repeatX,repeatZ);const m=new THREE.MeshStandardMaterial({map:t,roughness:.95});const p=mesh(new THREE.PlaneGeometry(w,d),m,x,y,z);p.rotation.x=-Math.PI/2;return p;}
+const stone=mat(0x77716a), stoneDark=mat(0x45474b), curb=mat(0x8c8376), asphalt=mat(0x272c32), iron=mat(0x272c32), lawn=mat(0x293a2c), trunk=mat(0x302922);
+const leaves=[mat(0x293a2e),mat(0x344234),mat(0x202f29),mat(0x414b32)];
+const shadowTex=canvasTexture((c,s)=>{const g=c.createRadialGradient(s/2,s/2,0,s/2,s/2,s/2);g.addColorStop(0,'rgba(0,0,0,.85)');g.addColorStop(.43,'rgba(0,0,0,.55)');g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.fillRect(0,0,s,s);});
+const glowTex=canvasTexture((c,s)=>{const g=c.createRadialGradient(s/2,s/2,0,s/2,s/2,s/2);g.addColorStop(0,'rgba(255,255,255,1)');g.addColorStop(.10,'rgba(255,255,255,.72)');g.addColorStop(.26,'rgba(255,255,255,.25)');g.addColorStop(.52,'rgba(255,255,255,.055)');g.addColorStop(1,'rgba(255,255,255,0)');c.fillStyle=g;c.fillRect(0,0,s,s);});
+function decal(tex,color,x,y,z,w,d,opacity,add=false){const m=new THREE.MeshBasicMaterial({map:tex,color,transparent:true,opacity,depthWrite:false,blending:add?THREE.AdditiveBlending:THREE.NormalBlending,polygonOffset:true,polygonOffsetFactor:-2});const o=mesh(new THREE.PlaneGeometry(w,d),m,x,y,z);o.rotation.x=-Math.PI/2;return o;}
+function halo(x,y,z,size,color,opacity=.5){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color,transparent:true,opacity,depthWrite:false,blending:THREE.AdditiveBlending}));s.position.set(x,y,z);s.scale.set(size,size,1);scene.add(s);return s;}
+
+// Physical geography: tower plaza -> promenade -> embankment -> river.
+// Land is NOT coplanar with water. The quay has a vertical 8 m retaining wall.
+box(stoneDark,0,GROUND/2-1,-520,2600,GROUND+2,2*(520+BANK));
+groundPlane(2600,1372,0,-520,GROUND, '#354039','soil',100,55);
+groundPlane(242,219,0,-5,GROUND+.025,'#77736a','stone',30,27);
+// Axial paths leading away from the plaza and on either bank side.
+groundPlane(31,460,0,-342,GROUND+.027,'#77756d','stone',4,56);
+for(const x of [-163,163]){groundPlane(25,252,x,-3,GROUND+.028,'#5c5a51','stone',3,32);groundPlane(65,188,x*1.38,-4,GROUND+.029,'#33412e','soil',12,30);}
+// Embankment road and promenade, separated from the plaza by 25 m of park/path.
+groundPlane(2600,13,0,122,GROUND+.04,'#68655f','stone',220,2);
+groundPlane(2600,19,0,138,GROUND+.035,'#292e34','soil',220,2);
+groundPlane(2600,15,0,157,GROUND+.04,'#777269','stone',220,2);
+box(curb,0,GROUND+.22,128,2600,.42,.65);box(curb,0,GROUND+.22,148,2600,.42,.65);
+const roadPaint=mat(0x9b907b);for(let x=-1300;x<1300;x+=13)box(roadPaint,x,GROUND+.047,138,5,.018,.14);
+box(stoneDark,0,3.2,BANK+.05,2600,9.6,1.6);box(stone,0,GROUND+.1,BANK,2600,.6,2.4);
+for(let x=-1300;x<1300;x+=12){box(stone,x,4,BANK+.94,11.8,2.8,.45);box(stoneDark,x+6,4,BANK+1.19,.08,7,.06);}
+// Quay parapet and balusters.
+box(stone,0,GROUND+.28,164.8,2600,.56,.8);box(curb,0,GROUND+1.35,164.8,2600,.28,.72);
+for(let x=-1300;x<1300;x+=5)box(stone,x,GROUND+.84,164.8,.5,1.1,.55);
+
+// The tower: 125 m square outer footprint; 330 m above finished ground.
+const towerMaterials=[mat(0x78502c,0xb15b0b,.18,.56),mat(0xa7743c,0xe78b18,.33,.55),mat(0xc58b44,0xffa42c,.56,.53),mat(0x4d3322,0x77340a,.09,.65),mat(0xc58b4e,0xffb840,.78,.56)];
+const [steel,gold,lit,darkSteel,hotSteel]=towerMaterials;
+const sodium=basic(new THREE.Color(1,.49,.12).multiplyScalar(2.3));
+const T=(x,h,z)=>V(x,BASE+h,z);
+// Monotonic cubic interpolation of engineered profile control points.
+function profile(nodes,h){if(h<=nodes[0][0])return nodes[0][1];if(h>=nodes.at(-1)[0])return nodes.at(-1)[1];let i=0;while(h>nodes[i+1][0])i++;const slope=k=>(nodes[k+1][1]-nodes[k][1])/(nodes[k+1][0]-nodes[k][0]);const tangent=k=>{if(k===0)return slope(0);if(k===nodes.length-1)return slope(k-1);const a=slope(k-1),b=slope(k);return a*b<=0?0:2*a*b/(a+b);};const [x,a]=nodes[i],[x2,b]=nodes[i+1],d=x2-x,t=(h-x)/d,t2=t*t,t3=t2*t;return (2*t3-3*t2+1)*a+(t3-2*t2+t)*d*tangent(i)+(-2*t3+3*t2)*b+(t3-t2)*d*tangent(i+1);}
+const centerProfile=[[0,52],[20,44],[57.6,32],[85,23],[115.7,13.8]];
+const legProfile=[[0,10.5],[25,9.0],[57.6,7.8],[85,6.8],[115.7,5.3]];
+const upperProfile=[[115.7,19.1],[145,13.5],[180,9.8],[220,6.6],[250,4.9],[276.1,4.3],[292,3.0],[300,1.8]];
+const corners=[[-1,-1],[1,-1],[1,1],[-1,1]];
+const sparkPositions=[];
+function ring(h,cx,cz,r){return corners.map(([x,z])=>T(cx+x*r,h,cz+z*r));}
+function section(h,sx,sz){return ring(h,sx*profile(centerProfile,h),sz*profile(centerProfile,h),profile(legProfile,h));}
+function upper(h){return ring(h,0,0,profile(upperProfile,h));}
+function lattice(a,b,width,detail=true){for(let k=0;k<4;k++){const j=(k+1)%4;beam(a[k],b[k],width,gold);beam(a[k],a[j],width*.57,steel);beam(a[k],b[j],width*.43,pick([gold,steel,lit]));beam(a[j],b[k],width*.39,pick([gold,steel,darkSteel]));if(detail){const p=a[k].clone().lerp(b[k],.5),r=a[j].clone().lerp(b[j],.5);beam(p,r,width*.28,steel);const mid=p.clone().lerp(r,.5);beam(a[k],mid,width*.24,darkSteel);beam(a[j],mid,width*.24,steel);}sparkPositions.push(a[k].clone().lerp(b[k],range(.1,.9)));sparkPositions.push(a[k].clone().lerp(b[j],range(.15,.85)));}}
+// Four raised, stepped masonry plinths. Their upper surface and the
+// steel corner bases share the exact elevation BASE=GROUND+2.2 m.
+const foundations=[];
+for(const [sx,sz] of corners){
+ const x=sx*52,z=sz*52;
+ foundations.push({x,z,groundY:GROUND,plinthTopY:BASE,legY:section(0,sx,sz)[0].y});
+ decal(shadowTex,0x000000,x,GROUND+.055,z,38,38,.9);
+ decal(glowTex,0xffa33b,x,GROUND+.060,z,65,65,.15,true);
+ box(stoneDark,x,GROUND+.22,z,27,.44,27);
+ box(stone,x,GROUND+.97,z,25,1.06,25);
+ box(stoneDark,x,GROUND+1.55,z,24.2,.10,24.2);
+ box(stone,x,GROUND+1.80,z,24.2,.40,24.2);
+ box(curb,x,GROUND+2.10,z,24.8,.20,24.8);
+ for(const side of [-1,1])for(let k=-2;k<=2;k++){
+  box(stoneDark,x+k*4.8,GROUND+1.02,z+side*12.52,.08,.86,.025);
+  box(stoneDark,x+side*12.52,GROUND+1.02,z+k*4.8,.025,.86,.08);
+ }
+ const levels=[0,5,10,15,20,25,31,37,43,49,57.6,64,71,78,85,92,100,108,115.7];
+ for(let i=0;i<levels.length-1;i++)lattice(section(levels[i],sx,sz),section(levels[i+1],sx,sz),mix(1.85,.91,levels[i]/116));
+ for(const p of section(0,sx,sz)){box(darkSteel,p.x,BASE+.25,p.z,2.9,.5,2.9);box(lit,p.x,BASE+.60,p.z,1.7,.3,1.7);}
+}
+// Four curved decorative/load-bearing arches, one on each side of the square.
+for(let face=0;face<4;face++){
+ const isX=face<2,sign=face%2===0?1:-1;
+ function arc(t,offset){const u=2*t-1,h=11+39*Math.pow(Math.max(0,1-u*u),.72)+offset;const span=45*u;const depth=sign*(43-9*(1-u*u));return isX?T(span,h,depth):T(depth,h,span);}
+ for(let i=0;i<30;i++){let t=i/30,n=(i+1)/30;const a=arc(t,0),b=arc(n,0),c=arc(t,3.3),d=arc(n,3.3);beam(a,b,1.35,lit);beam(c,d,1.12,gold);beam(a,c,.58,steel);beam(a,d,.44,gold);sparkPositions.push(a);}
+}
+// Platforms: floors, continuous parapets, fascia girders, windows and railing.
+function platform(h,r,thick){box(darkSteel,0,BASE+h-thick/2,0,r*2,thick,r*2);box(gold,0,BASE+h+.12,0,r*2+.8,.45,r*2+.8);for(let side=0;side<4;side++){const [sx,sz]=corners[side], [ex,ez]=corners[(side+1)%4];const a=T(sx*r,h-1.8,sz*r),b=T(ex*r,h-1.8,ez*r);beam(a,b,.85,lit);beam(T(sx*r,h+1.9,sz*r),T(ex*r,h+1.9,ez*r),.27,lit);const n=Math.ceil(2*r/2.5);for(let j=0;j<n;j++){const p=a.clone().lerp(b,j/n),p2=a.clone().lerp(b,(j+1)/n);beam(p,p.clone().add(V(0,3.7,0)),.20,gold);beam(p,p2.clone().add(V(0,2,0)),.32,steel);if(j%2===0){const s=p.clone().add(V(0,2.15,0));box(sodium,s.x,s.y,s.z,.65,.22,.65);sparkPositions.push(s);}}}}
+platform(57.6,35.8,3.7);platform(115.7,20.4,3.3);platform(276.1,6.9,2.8);
+// Small first-floor pavilion bands; clear central void beneath the first deck.
+for(const h of [57.6,115.7]){const r=h<80?33.6:18.4;for(let s of [-1,1]){for(let i=-r+2;i<r;i+=3.6){box(darkSteel,i,BASE+h+2.3,s*r,3,2.3,.32);box(lit,i,BASE+h+2.9,s*r+.1,2.25,.22,.22);box(darkSteel,s*r,BASE+h+2.3,i,.32,2.3,3);}}}
+const topLevels=[115.7];for(let h=121;h<276;h+=5.5)topLevels.push(h);topLevels.push(276.1,282,288,294,300);for(let i=0;i<topLevels.length-1;i++){let h=topLevels[i];lattice(upper(h),upper(topLevels[i+1]),mix(1.2,.38,(h-115.7)/185),h<255);}
+// Observatory lantern and tapered broadcast mast. Total structural height=330.
+box(darkSteel,0,BASE+279.6,0,9.5,5,9.5);for(const [sx,sz] of corners){beam(T(sx*4.8,277,sz*4.8),T(sx*4.8,283,sz*4.8),.45,lit);}box(lit,0,BASE+283,0,10.5,.7,10.5);box(darkSteel,0,BASE+295.5,0,4.1,8,4.1);box(lit,0,BASE+300,0,4.4,1,4.4);beam(T(0,300,0),T(0,330,0),.72,gold);for(let h=303;h<328;h+=4){beam(T(-1.2,h,0),T(1.2,h,0),.23,lit);beam(T(0,h,-1.2),T(0,h,1.2),.23,lit);}const beaconRed=basic(new THREE.Color(3,.12,.07));box(beaconRed,0,BASE+329.7,0,.75,.6,.75);halo(0,BASE+330,0,5,0xff3325,.55);
+// Sodium light sources recessed into the lattice; nearby geometry receives light.
+for(const [sx,sz] of corners){pointLight(0xffa33b,2400,65,sx*48,BASE+3,sz*48);halo(sx*47,BASE+3,sz*47,18,0xffb147,.24);}
+for(const h of [55,114,185,255])pointLight(0xffb052,1600,52,0,BASE+h,0);
+for(const h of [57.6,115.7,276.1])halo(0,BASE+h,0,h===57.6?52:24,0xffa33b,.08);
+
+// Fairy-light twinkle over the whole tower: dense, warm white and softly phased
+// so the effect feels like festive tree lights, not concert strobes.
+const sparkleGeometry=new THREE.BufferGeometry();
+const sparkleCoords=[],sparkPhase=[],sparkSize=[],sparkBias=[],sparkWarm=[];
+const sparkleCandidates=[];
+for(const p of sparkPositions){
+ sparkleCandidates.push(p);
+ const rel=(p.y-BASE)/TOWER_HEIGHT;
+ if(rel<.24 || (rel>.33 && rel<.39) || (rel>.57 && rel<.64) || rel>.82) sparkleCandidates.push(p.clone());
+ if(rel<.16 || rel>.90) sparkleCandidates.push(p.clone());
+}
+for(let i=0;i<Math.min(980,sparkleCandidates.length);i++){
+ const source=pick(sparkleCandidates);
+ const rel=clamp((source.y-BASE)/TOWER_HEIGHT,0,1);
+ const radial=.16+(.65-rel)*.24;
+ const p=source.clone().add(V(range(-radial,radial),range(-.18,.18),range(-radial,radial)));
+ sparkleCoords.push(p.x,p.y,p.z);
+ sparkPhase.push(range(0,TAU));
+ sparkSize.push(range(.82,2.15)*(rel>.84?0.9:1));
+ sparkBias.push(range(.14,.34)+(rel<.18?0.07:0)+(rel>.85?0.04:0));
+ sparkWarm.push(range(.18,.9));
+}
+sparkleGeometry.setAttribute('position',new THREE.Float32BufferAttribute(sparkleCoords,3));
+sparkleGeometry.setAttribute('phase',new THREE.Float32BufferAttribute(sparkPhase,1));
+sparkleGeometry.setAttribute('aSize',new THREE.Float32BufferAttribute(sparkSize,1));
+sparkleGeometry.setAttribute('bias',new THREE.Float32BufferAttribute(sparkBias,1));
+sparkleGeometry.setAttribute('warm',new THREE.Float32BufferAttribute(sparkWarm,1));
+const sparkleMat=new THREE.ShaderMaterial({
+ transparent:true,
+ depthWrite:false,
+ blending:THREE.AdditiveBlending,
+ uniforms:{time:{value:0},pixelRatio:{value:1}},
+ vertexShader:`attribute float phase;attribute float aSize;attribute float bias;attribute float warm;varying float vAlpha;varying float vWarm;uniform float time;uniform float pixelRatio;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);float slow=.5+.5*sin(time*(.65+fract(phase*1.9)*.55)+phase*2.7);float flicker=.5+.5*sin(time*(2.5+fract(phase*4.1)*1.5)+phase*11.0);float sparkle=pow(flicker,6.5);float tw=clamp(bias+(1.0-bias)*(slow*.34+sparkle*.66),0.,1.);vAlpha=tw;vWarm=warm;gl_Position=projectionMatrix*mv;gl_PointSize=clamp((1.9+4.6*tw)*aSize*pixelRatio*650./max(100.,-mv.z),1.2,10.5);}`,
+ fragmentShader:`varying float vAlpha;varying float vWarm;void main(){vec2 uv=gl_PointCoord-.5;float r=length(uv)*2.;float core=exp(-r*r*12.);float halo=exp(-r*r*3.2);float a=(core*.88+halo*.22)*vAlpha;vec3 cool=vec3(2.85,2.78,2.62);vec3 warm=vec3(3.05,2.65,2.08);vec3 col=mix(cool,warm,vWarm);gl_FragColor=vec4(col,a);}`
+});
+const sparks=new THREE.Points(sparkleGeometry,sparkleMat);scene.add(sparks);
+// Two volumetric-looking tapered beams, with distance attenuation and soft edges.
+const beamMaterial=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,uniforms:{time:{value:0}},vertexShader:`varying vec2 vUv;varying vec3 vWorld;varying vec3 vNormal;void main(){vUv=uv;vec4 w=modelMatrix*vec4(position,1.);vWorld=w.xyz;vNormal=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}`,fragmentShader:`varying vec2 vUv;varying vec3 vWorld;varying vec3 vNormal;uniform float time;void main(){float d=vUv.y;float facing=abs(dot(normalize(cameraPosition-vWorld),normalize(vNormal)));float a=pow(facing,1.8)*pow(max(0.,d),1.8)*.12;float fog=.83+.17*sin(vWorld.x*.035+vWorld.z*.027+time*.2);gl_FragColor=vec4(.65,.78,1.0,a*fog);}`});
+const beams=[];for(let i=0;i<2;i++){const o=mesh(new THREE.CylinderGeometry(.45,27,720,48,1,true),beamMaterial,0,0,0);o.frustumCulled=false;beams.push(o);}const searchHalo=halo(0,BASE+297,0,19,0xffedc5,.7);
+
+// Park: asymmetrical tree crowns, pathways, people and benches provide scale.
+function tree(x,z,s=1){const y=GROUND;batch(cylinder,trunk,V(x,y+3*s,z),V(.48*s,6*s,.48*s));for(let i=0;i<5;i++){const a=range(0,TAU),r=i===0?0:range(1,3)*s;batch(ico,pick(leaves),V(x+Math.cos(a)*r,y+(6.4+range(0,3))*s,z+Math.sin(a)*r),V(range(2.6,4.4)*s,range(3.3,5.5)*s,range(2.6,4.3)*s),{y:range(0,TAU)});}}
+for(const side of [-1,1]){for(let z=-150;z<=100;z+=14){tree(side*range(132,148),z,range(.8,1.25));if(z<75)tree(side*range(185,210),z+range(-4,4),range(.85,1.3));}for(let x=130;x<960;x+=24)tree(side*x,range(105,113),range(.65,1.05));}
+for(let i=0;i<70;i++){const x=range(-690,690),z=range(-385,-130);if(Math.abs(x)>26)tree(x,z,range(.85,1.45));}
+const bench=mat(0x67503b);for(const s of [-1,1])for(let z=-90;z<104;z+=33){box(bench,s*111,GROUND+.65,z,1.1,.18,3.4);box(bench,s*111.55,GROUND+1.13,z,.13,.9,3.4);for(const k of [-1,1])box(iron,s*111,GROUND+.29,z+k*1.2,.45,.58,.19);}
+const coatMats=[mat(0x282e37),mat(0x51443d),mat(0x68665d),mat(0x313f49),mat(0x362e35)],skin=mat(0x93705b),pants=mat(0x20232a);
+const people=[];function person(x,z,angle){const g=new THREE.Group();const coat=pick(coatMats);function part(geo,m,x,y,z,sx,sy,sz){const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);g.add(o);return o;}part(cube,coat,0,1.13,0,.46,.74,.26);part(ico,skin,0,1.68,0,.14,.17,.14);const l=part(cube,pants,-.12,.38,0,.16,.76,.17),r=part(cube,pants,.12,.38,0,.16,.76,.17);part(cube,coat,-.31,1.05,0,.13,.63,.15);part(cube,coat,.31,1.05,0,.13,.63,.15);g.position.set(x,GROUND+.045,z);g.rotation.y=angle;scene.add(g);people.push({g,l,r,x,z,angle,phase:range(0,TAU),speed:range(.35,.7)});}
+for(let i=0;i<42;i++){let x=range(-109,109),z=range(-100,101);if(Math.abs(x)>34||Math.abs(z)>73)person(x,z,range(0,TAU));}for(let i=0;i<18;i++)person(range(-240,240),range(152,160),rand()<.5?Math.PI/2:-Math.PI/2);
+
+// Parisian Haussmann blocks: warm limestone, tall windows, balconies, mansards.
+const facade=[mat(0x716e69),mat(0x82796c),mat(0x625f5c),mat(0x8a8174)],roof=[mat(0x343d4c),mat(0x424754),mat(0x303844)],trim=mat(0x8c8377),glassDark=mat(0x192532),windowMats=[basic(new THREE.Color(1.6,.91,.35)),basic(new THREE.Color(1.05,.63,.27)),basic(new THREE.Color(.48,.62,.79)),basic(new THREE.Color(.50,.32,.16))];
+const mansardGeom=new THREE.BufferGeometry();{
+ const a=[[-.5,0,-.5],[.5,0,-.5],[.5,0,.5],[-.5,0,.5],[-.37,1,-.27],[.37,1,-.27],[.37,1,.27],[-.37,1,.27]];const faces=[[0,4,5,1],[1,5,6,2],[2,6,7,3],[3,7,4,0],[4,7,6,5],[0,1,2,3]];const p=[];for(const [i,j,k,l] of faces)for(const n of [i,j,k,i,k,l])p.push(...a[n]);mansardGeom.setAttribute('position',new THREE.Float32BufferAttribute(p,3));mansardGeom.computeVertexNormals();}
+function building(x,z,w,d,h,detail){const f=pick(facade),r=pick(roof),floors=Math.max(3,Math.round(h/4.1));box(f,x,GROUND+h/2,z,w,h,d);batch(mansardGeom,r,V(x,GROUND+h,z),V(w+1.5,range(3.2,5.8),d+1.5));box(trim,x,GROUND+h-.35,z,w+1.2,.7,d+1.2);for(let i=0;i<Math.ceil(w/12);i++)box(stoneDark,x-w*.4+i*10,GROUND+h+5,z+range(-d*.24,d*.24),1.3,3.7,1.6);const cols=Math.max(2,Math.floor(w/4.5));for(let j=0;j<cols;j++){const wx=x-w/2+(j+.5)*w/cols;for(let k=0;k<floors;k++){const wy=GROUND+(k+.56)*h/floors;const m=rand()<(k===0?.70:.34)?pick(windowMats):glassDark;box(m,wx,wy,z+d/2+.08,1.65,2.05,.16);if(detail){box(trim,wx,wy-1.18,z+d/2+.22,2.15,.26,.48);box(f,wx,wy,z+d/2+.20,.13,2.05,.15);if(k===1||k===floors-1){box(iron,wx,wy-.7,z+d/2+.62,2.15,.65,.06);box(trim,wx,wy-1.04,z+d/2+.38,2.3,.18,.9);}}}if(detail&&j%2===0){box(f,wx,GROUND+h+1.35,z+d*.40,2.1,2,1.7);box(glassDark,wx,GROUND+h+1.4,z+d*.40+.88,1.22,1.35,.09);}}if(detail){for(let s of [-1,1])for(let k=0;k<floors;k++){const yy=GROUND+(k+.55)*h/floors;for(let j=0;j<Math.floor(d/5);j++){const zz=z-d/2+(j+.5)*5;box(rand()<.27?pick(windowMats):glassDark,x+s*(w/2+.07),yy,zz,.16,2,1.5);}}for(let k=1;k<floors;k++)if(k===1||k===floors-1)box(trim,x,GROUND+k*h/floors,z+d/2+.22,w,.26,.55);}}
+for(let row=0;row<4;row++){let x=-1150;while(x<1150){const w=range(22,51),z=-235-row*145+range(-17,17);if(row>0||Math.abs(x)>105)building(x,z,w,range(21,36),range(17,37)+row*2,row===0&&Math.abs(x)<550);x+=w+range(2,12);}}
+// Buildings framing the park from the sides, behind the tree-lined quay.
+for(const side of [-1,1])for(let i=0;i<13;i++){const x=side*(255+i*48);building(x,-34-range(0,36),range(35,44),range(27,40),range(19,31),i<8);}
+
+// Street lamps, pools of sodium light, and two-way traffic with light trails.
+const lampCore=basic(new THREE.Color(3.1,1.66,.60));
+function streetLamp(x,z){const y=GROUND;box(iron,x,y+.36,z,.55,.72,.55);batch(cylinder,iron,V(x,y+3.4,z),V(.15,6.7,.15));beam(V(x,y+6.65,z),V(x,y+7.05,z+.75),.13,iron);box(lampCore,x,y+6.8,z+.82,.44,.55,.44);box(iron,x,y+7.15,z+.82,.65,.15,.65);halo(x,y+6.8,z+.82,10,0xffba64,.36);decal(glowTex,0xffb05a,x,y+.065,z,18,14,.13,true);}
+for(let x=-720;x<=720;x+=29){streetLamp(x,152);if(Math.abs(x)<240)streetLamp(x+12,116);}
+// Classic Parisian park lanterns, offset from the tree trunks onto the paths.
+const parkLanternGlass=basic(new THREE.Color(3.0,1.72,.72));
+const parkLanternRoof=new THREE.ConeGeometry(1,1,4);
+const parkLanternBase=new THREE.CylinderGeometry(.7,1,1,4);
+function parkLamp(x,z){
+ const y=GROUND+.04;
+ box(iron,x,y+.18,z,.70,.36,.70);
+ batch(cylinder,iron,V(x,y+.7,z),V(.25,1.15,.25));
+ batch(cylinder,iron,V(x,y+3.15,z),V(.12,4.4,.12));
+ batch(parkLanternBase,iron,V(x,y+5.45,z),V(.49,.30,.49),{y:Math.PI/4});
+ box(parkLanternGlass,x,y+5.94,z,.58,.74,.58);
+ for(const dx of [-1,1])for(const dz of [-1,1]){
+  box(iron,x+dx*.30,y+5.94,z+dz*.30,.055,.82,.055);
+ }
+ batch(parkLanternRoof,iron,V(x,y+6.53,z),V(.54,.49,.54),{y:Math.PI/4});
+ batch(ico,iron,V(x,y+6.87,z),V(.12,.16,.12));
+ halo(x,y+5.94,z,10,0xffc17a,.37);
+ decal(glowTex,0xffb76a,x,y+.045,z,15,15,.23,true);
+ decal(shadowTex,0x000000,x,y+.041,z,1.6,1.6,.65);
+}
+// Both sides of the main allée and the second row of trees; poles between trees.
+for(const side of [-1,1]){
+ for(let z=-143;z<=95;z+=28){parkLamp(side*154,z);if(z<=67)parkLamp(side*179,z);}
+ for(let x=142;x<=910;x+=48)parkLamp(side*x,118);
+ // A few actual low-intensity lights illuminate nearby trunks and foliage.
+ for(const z of [25,81])pointLight(0xffbb72,145,22,side*154,GROUND+5.98,z);
+}
+
+const vehicleMaterials=[mat(0x343a46,0x0b1118,.18,.4),mat(0x5d5c58,0x141317,.15,.4),mat(0x382e36,0x180b10,.2,.45)];const head=basic(new THREE.Color(5,4.4,3.6)),tail=basic(new THREE.Color(4,.055,.018));
+const cars=[];function car(i){const g=new THREE.Group(),dir=i%2?1:-1,z=dir===1?134:142;const body=new THREE.Mesh(cube,pick(vehicleMaterials));body.scale.set(4.6,1.25,1.95);body.position.y=.83;g.add(body);const cabin=new THREE.Mesh(cube,glassDark);cabin.scale.set(2.25,.65,1.7);cabin.position.set(-.25,1.65,0);g.add(cabin);for(let s of [-1,1]){for(let end of [-1,1]){const o=new THREE.Mesh(cube,end===1?head:tail);o.scale.set(.14,.22,.4);o.position.set(end*2.34,.85,s*.70);g.add(o);}}g.rotation.y=dir===1?0:Math.PI;g.position.set(range(-670,670),GROUND+.06,z);scene.add(g);const h=halo(0,0,0,6,0xffdf9b,.5),t=halo(0,0,0,4,0xff2416,.38);const trailMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,uniforms:{color:{value:new THREE.Color(dir===1?0xff3120:0xffe2b6)}},vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`uniform vec3 color;varying vec2 vUv;void main(){float a=pow(vUv.x,2.)*exp(-pow((vUv.y-.5)*4.,2.));gl_FragColor=vec4(color*2.8,a*.73);}`});const trail=mesh(new THREE.PlaneGeometry(13,0.38),trailMat,0,0,0);trail.rotation.y=dir===1?0:Math.PI;cars.push({g,h,t,trail,dir,z,speed:range(7,14),x:g.position.x});}
+for(let i=0;i<22;i++)car(i);
+flush();
+
+// Deep blue sky, light pollution at the horizon and thin procedural cloud bands.
+const skyMaterial=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{time:{value:0}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 vDir;uniform float time;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}float fbm(vec2 p){float a=0.,w=.5;for(int i=0;i<5;i++){a+=noise(p)*w;p=p*2.04+17.;w*=.5;}return a;}void main(){vec3 d=normalize(vDir);float y=max(0.,d.y);vec3 col=mix(vec3(.013,.023,.048),vec3(.0015,.0035,.012),pow(smoothstep(0.,.77,y),.65));col+=vec3(.005,.004,.003)*exp(-y*17.);vec2 uv=vec2(atan(d.z,d.x)*2.5,d.y*20.);float c=smoothstep(.46,.71,fbm(uv+vec2(time*.003,0.)))*smoothstep(.04,.13,y)*(1.-smoothstep(.35,.8,y));col=mix(col,vec3(.024,.031,.055),c*.35);gl_FragColor=vec4(col,1.);}`});const sky=mesh(new THREE.SphereGeometry(4500,32,20),skyMaterial,0,0,0);sky.renderOrder=-100;
+const starCoords=[],starBright=[],starSize=[],starPhase=[];for(let i=0;i<2600;i++){const az=range(0,TAU),y=range(.025,1),r=Math.sqrt(1-y*y),v=V(Math.cos(az)*r,y,Math.sin(az)*r).multiplyScalar(4000);starCoords.push(v.x,v.y,v.z);starBright.push(range(.1,.85)*smoothHorizon(y));starSize.push(range(.7,1.8));starPhase.push(range(0,TAU));}function smoothHorizon(y){return clamp((y-.035)/.22,0,1);}
+const starGeom=new THREE.BufferGeometry();starGeom.setAttribute('position',new THREE.Float32BufferAttribute(starCoords,3));starGeom.setAttribute('brightness',new THREE.Float32BufferAttribute(starBright,1));starGeom.setAttribute('aSize',new THREE.Float32BufferAttribute(starSize,1));starGeom.setAttribute('phase',new THREE.Float32BufferAttribute(starPhase,1));const starMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{time:{value:0},pixelRatio:{value:1}},vertexShader:`attribute float brightness;attribute float aSize;attribute float phase;uniform float time;uniform float pixelRatio;varying float b;void main(){b=brightness*(.84+.16*sin(time*.65+phase));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=aSize*pixelRatio;}`,fragmentShader:`varying float b;void main(){float a=exp(-length(gl_PointCoord-.5)*5.)*b;gl_FragColor=vec4(.8,.88,1.,a);}`});const stars=new THREE.Points(starGeom,starMat);stars.renderOrder=-90;scene.add(stars);
+const moonTexture=canvasTexture((c,s)=>{const r=s*.34;let g=c.createRadialGradient(s/2,s/2,r*.8,s/2,s/2,s/2);g.addColorStop(0,'rgba(190,210,235,.20)');g.addColorStop(1,'rgba(190,210,235,0)');c.fillStyle=g;c.fillRect(0,0,s,s);c.save();c.beginPath();c.arc(s/2,s/2,r,0,TAU);c.clip();g=c.createRadialGradient(s*.42,s*.4,1,s/2,s/2,r);g.addColorStop(0,'#e2e7ea');g.addColorStop(1,'#8495a7');c.fillStyle=g;c.fillRect(0,0,s,s);for(let i=0;i<65;i++){c.fillStyle='rgba(70,82,97,.12)';c.beginPath();c.ellipse(range(s*.15,s*.85),range(s*.15,s*.85),range(2,13),range(2,9),rand()*TAU,0,TAU);c.fill();}c.restore();},256);const moon=new THREE.Sprite(new THREE.SpriteMaterial({map:moonTexture,color:0xfff2de,transparent:true,depthWrite:false,fog:false,opacity:.98}));moon.renderOrder=-80;scene.add(moon);
+// Place the moon in the upper-left sky on every aspect ratio, retaining real 3D
+// projection and reflection. Its diameter is limited by the narrower dimension.
+function frameMoon(){
+ const x=-.64;
+ const y=.70;
+ const ray=V(x,y,.5).unproject(camera).sub(camera.position).normalize();
+ const distance=3100;
+ moon.position.copy(camera.position).addScaledVector(ray,distance);
+ const viewDepth=-moon.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
+ const viewHeight=2*viewDepth*Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
+ const diameter=viewHeight*Math.min(.115,.19*camera.aspect);
+ moon.scale.set(diameter,diameter,1);
+ moonLight.position.copy(moon.position).normalize().multiplyScalar(550);
+}
+
+// Actual planar reflection render target, sampled with world-space wave normals.
+const targetOptions={type:renderer.extensions.has('EXT_color_buffer_float')?THREE.HalfFloatType:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true};
+const reflection=new THREE.WebGLRenderTarget(1,1,targetOptions),reflectionMatrix=new THREE.Matrix4();
+const waterMat=new THREE.ShaderMaterial({uniforms:{reflectionTex:{value:reflection.texture},reflectionMatrix:{value:reflectionMatrix},time:{value:0},waterColor:{value:new THREE.Color(0x081521)}},vertexShader:`uniform mat4 reflectionMatrix;varying vec3 vWorld;varying vec4 vReflect;void main(){vec4 p=modelMatrix*vec4(position,1.);vWorld=p.xyz;vReflect=reflectionMatrix*p;gl_Position=projectionMatrix*viewMatrix*p;}`,fragmentShader:`uniform sampler2D reflectionTex;uniform float time;uniform vec3 waterColor;varying vec3 vWorld;varying vec4 vReflect;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}void main(){vec2 p=vWorld.xz;float a=sin(p.x*.13+p.y*.48+time*1.2);float b=sin(p.x*.34-p.y*.92-time*1.5);float c=sin(p.x*.71+p.y*1.58+time*1.9);float d=sin(p.x*.18+p.y*2.8-time*2.1);vec2 wave=vec2(a*.55+b*.25+c*.17,d*.5+b*.3);vec2 uv=vReflect.xy/vReflect.w*.5+.5;vec3 eye=normalize(cameraPosition-vWorld);float grazing=1.-abs(eye.y);float dist=length(cameraPosition-vWorld);float amp=mix(.009,.003,clamp(dist/800.,0.,1.));uv+=wave*vec2(amp,amp*.32);uv=clamp(uv,vec2(.001),vec2(.999));vec3 ref=texture2D(reflectionTex,uv).rgb*.57+texture2D(reflectionTex,uv+vec2(.0017,0.)).rgb*.23+texture2D(reflectionTex,uv-vec2(.0017,0.)).rgb*.20;float fresnel=.18+.70*pow(grazing,3.);vec3 col=mix(waterColor*.40,ref,fresnel);float crest=pow(max(0.,sin(p.y*2.1+p.x*.17+time*1.5)+.25*b),5.)*.006;col+=vec3(.42,.54,.66)*crest;gl_FragColor=vec4(col,1.);}`});
+const water=mesh(new THREE.PlaneGeometry(5000,1600),waterMat,0,WATER,BANK+800);water.rotation.x=-Math.PI/2;
+const reflectClip=new THREE.Plane(V(0,1,0),-.015);
+function renderReflection(){water.visible=false;mirrorCamera.position.copy(camera.position);mirrorCamera.position.y=-camera.position.y;mirrorCamera.up.set(0,-1,0);const t=cameraTarget.clone();t.y=-t.y;mirrorCamera.lookAt(t);mirrorCamera.projectionMatrix.copy(camera.projectionMatrix);mirrorCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);mirrorCamera.updateMatrixWorld(true);reflectionMatrix.multiplyMatrices(mirrorCamera.projectionMatrix,mirrorCamera.matrixWorldInverse);renderer.clippingPlanes=[reflectClip];renderer.setRenderTarget(reflection);renderer.clear();renderer.render(scene,mirrorCamera);renderer.clippingPlanes=[];water.visible=true;}
+
+// Multi-pass HDR bloom: bright extraction, separable Gaussian blur, filmic output.
+const full=new THREE.PlaneGeometry(2,2),screenCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1),screenScene=new THREE.Scene();
+const passVertex=`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
+function pass(fragmentShader,uniforms){return new THREE.ShaderMaterial({vertexShader:passVertex,fragmentShader,uniforms,depthTest:false,depthWrite:false});}
+const sceneTarget=new THREE.WebGLRenderTarget(1,1,targetOptions);const postOpts={...targetOptions,depthBuffer:false};const bloomA=new THREE.WebGLRenderTarget(1,1,postOpts),bloomB=new THREE.WebGLRenderTarget(1,1,postOpts),bloomWide=new THREE.WebGLRenderTarget(1,1,postOpts);
+const extract=pass(`varying vec2 vUv;uniform sampler2D source;void main(){vec3 c=texture2D(source,vUv).rgb;float l=max(max(c.r,c.g),c.b);gl_FragColor=vec4(c*smoothstep(.65,1.5,l),1.);}`,{source:{value:sceneTarget.texture}});
+const blur=pass(`varying vec2 vUv;uniform sampler2D source;uniform vec2 stepUV;void main(){vec3 c=texture2D(source,vUv).rgb*.227027;c+=(texture2D(source,vUv+stepUV*1.384615).rgb+texture2D(source,vUv-stepUV*1.384615).rgb)*.316216;c+=(texture2D(source,vUv+stepUV*3.230769).rgb+texture2D(source,vUv-stepUV*3.230769).rgb)*.070270;gl_FragColor=vec4(c,1.);}`,{source:{value:null},stepUV:{value:new THREE.Vector2()}});
+const finalPass=pass(`varying vec2 vUv;uniform sampler2D source;uniform sampler2D narrow;uniform sampler2D wide;uniform float strength;uniform float exposure;vec3 film(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}void main(){vec3 c=texture2D(source,vUv).rgb+strength*(texture2D(narrow,vUv).rgb*.75+texture2D(wide,vUv).rgb*.55);c=film(c*exposure);float v=1.-.16*pow(length((vUv-.5)*vec2(1.2,1.)),1.7);gl_FragColor=vec4(c*v,1.);\n#include <colorspace_fragment>\n}`,{source:{value:sceneTarget.texture},narrow:{value:bloomA.texture},wide:{value:bloomWide.texture},strength:{value:SETTINGS.bloom},exposure:{value:SETTINGS.exposure}});
+const quad=new THREE.Mesh(full,extract);quad.frustumCulled=false;screenScene.add(quad);
+function renderPass(material,target){quad.material=material;renderer.setRenderTarget(target);renderer.render(screenScene,screenCamera);}
+function render(){renderReflection();renderer.setRenderTarget(sceneTarget);renderer.render(scene,camera);renderPass(extract,bloomA);blur.uniforms.source.value=bloomA.texture;blur.uniforms.stepUV.value.set(1.8/bloomA.width,0);renderPass(blur,bloomB);blur.uniforms.source.value=bloomB.texture;blur.uniforms.stepUV.value.set(0,1.8/bloomA.height);renderPass(blur,bloomA);blur.uniforms.source.value=bloomA.texture;blur.uniforms.stepUV.value.set(4.2/bloomA.width,0);renderPass(blur,bloomB);blur.uniforms.source.value=bloomB.texture;blur.uniforms.stepUV.value.set(0,4.2/bloomA.height);renderPass(blur,bloomWide);renderPass(finalPass,null);}
+
+// Framing is computed by projecting the real tower bounds, not stretching the mesh.
+// The camera stays low. Its distance/FOV and target are adjusted for portrait.
+const framingPoints=[];for(const [sx,sz] of corners){framingPoints.push(T(sx*62.5,0,sz*62.5));framingPoints.push(T(sx*36,57.6,sz*36));framingPoints.push(T(sx*21,115.7,sz*21));}framingPoints.push(T(0,330,0));
+const ndc=V();function bounds(){let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;for(const p of framingPoints){ndc.copy(p).project(camera);minX=Math.min(minX,ndc.x);maxX=Math.max(maxX,ndc.x);minY=Math.min(minY,ndc.y);maxY=Math.max(maxY,ndc.y);}return {minX,maxX,minY,maxY};}
+function frame(aspect){const portrait=aspect<.85;camera.aspect=aspect;camera.position.set(portrait?83:112,portrait?30:34,690);cameraTarget.set(portrait?0:-Math.min(75,(aspect-.85)*58),GROUND+126,0);camera.fov=portrait?39:38;camera.lookAt(cameraTarget);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);for(let i=0;i<30;i++){const b=bounds();if(b.minX>=-.88&&b.maxX<=.88&&b.minY>=-.72&&b.maxY<=.88)break;camera.fov+=1.5;camera.updateProjectionMatrix();}return bounds();}
+let size={width:1,height:1};function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);size={width:w,height:h};const dpr=Math.min(window.devicePixelRatio||1,SETTINGS.pixelRatio,Math.sqrt(2600000/(w*h)));renderer.setPixelRatio(dpr);renderer.setSize(w,h,false);frame(w/h);frameMoon();const rw=Math.max(1,Math.round(w*dpr)),rh=Math.max(1,Math.round(h*dpr));sceneTarget.setSize(rw,rh);reflection.setSize(Math.max(1,Math.round(rw*SETTINGS.reflectionScale)),Math.max(1,Math.round(rh*SETTINGS.reflectionScale)));for(const t of [bloomA,bloomB])t.setSize(Math.max(1,Math.round(rw*.38)),Math.max(1,Math.round(rh*.38)));bloomWide.setSize(Math.max(1,Math.round(rw*.20)),Math.max(1,Math.round(rh*.20)));sparkleMat.uniforms.pixelRatio.value=dpr;starMat.uniforms.pixelRatio.value=dpr;render();}
+let elapsed=0,previous=0,raf=0,paused=false,lastFrame=0;let cssSpeed=1;
+function animateState(t){skyMaterial.uniforms.time.value=t;starMat.uniforms.time.value=t;waterMat.uniforms.time.value=t;sparkleMat.uniforms.time.value=t;beamMaterial.uniforms.time.value=t;sparks.visible=SETTINGS.sparkle;for(let i=0;i<beams.length;i++){const a=t*.21+i*Math.PI,dir=V(Math.cos(a),.035,Math.sin(a)).normalize();const o=beams[i];o.visible=SETTINGS.beam;o.position.copy(T(0,297,0)).addScaledVector(dir,360);o.quaternion.setFromUnitVectors(up,dir.clone().negate());}searchHalo.visible=SETTINGS.beam;for(const c of cars){const x=((c.x+c.dir*c.speed*t+10000)%1340+1340)%1340-670;c.g.position.x=x;c.h.position.set(x+c.dir*2.35,GROUND+1,c.z);c.t.position.set(x-c.dir*2.35,GROUND+1,c.z);c.trail.position.set(x-c.dir*9,GROUND+.93,c.z+.1);}for(const p of people){const v=Math.sin(t*.22+p.phase)*p.speed*2;p.g.position.set(p.x+Math.sin(p.angle)*v,GROUND+.045,p.z+Math.cos(p.angle)*v);p.l.rotation.x=Math.sin(t*3+p.phase)*.27;p.r.rotation.x=-p.l.rotation.x;}}
+function tick(now){raf=0;if(paused||document.hidden||reduceMotion.matches)return;raf=requestAnimationFrame(tick);if(!previous)previous=now;if(now-lastFrame<1000/SETTINGS.fps-1)return;const dt=Math.min(.1,(now-previous)/1000);previous=now;lastFrame=now;elapsed+=dt*SETTINGS.speed*cssSpeed;animateState(elapsed);render();}
+function stop(){if(raf)cancelAnimationFrame(raf);raf=0;previous=0;lastFrame=0;}
+function start(){if(!raf&&!paused&&!document.hidden&&!reduceMotion.matches)raf=requestAnimationFrame(tick);}
+function updateMotion(){stop();if(reduceMotion.matches){animateState(elapsed);render();}else start();}
+let resizePending=0;window.addEventListener('resize',()=>{cancelAnimationFrame(resizePending);resizePending=requestAnimationFrame(()=>{resizePending=0;if(!document.hidden)resize();});},{passive:true});document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else {resize();start();}});reduceMotion.addEventListener('change',updateMotion);
+// Public controls for integration with the rest of a website.
+window.ParisNight={setBrightness(v){document.documentElement.style.setProperty('--paris-brightness',clamp(Number(v)||0,0,2));},setReadingShade(v){document.documentElement.style.setProperty('--paris-reading-shade',clamp(Number(v)||0,0,.9));},setSpeed(v){SETTINGS.speed=clamp(Number(v)||0,0,4);},setBloom(v){finalPass.uniforms.strength.value=clamp(Number(v)||0,0,2);render();},setBeam(v){SETTINGS.beam=!!v;animateState(elapsed);render();},setSparkle(v){SETTINGS.sparkle=!!v;animateState(elapsed);render();},pause(){paused=true;stop();},resume(){paused=false;start();},inspect(){return {viewport:size,groundY:GROUND,riverY:WATER,riverStartsZ:BANK,plazaEndsZ:104.5,towerHeight:TOWER_HEIGHT,baseWidth:125,foundations:foundations.map(p=>({...p})),towerNDC:bounds(),fov:camera.fov};}};
+{const raw=getComputedStyle(document.documentElement).getPropertyValue('--paris-speed').trim();const n=Number(raw);cssSpeed=raw&&Number.isFinite(n)?Math.max(0,n):1;}animateState(0);resize();start();
+</script>
+</body>
+</html>

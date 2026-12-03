@@ -6,7 +6,7 @@
  *    The reminder API, Cognito and every other cross-origin request are NOT touched,
  *    so private API responses are never stored here.
  */
-const VERSION = 'fr-v2.6.1';
+const VERSION = 'fr-v2.7.0';
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const ICON = 'icons/icon-192.png';
@@ -22,7 +22,7 @@ const PRECACHE = [
   'js/audio/audioManager.js',
   'js/features/clock.js', 'js/features/scenes.js', 'js/features/sceneKit.js', 'js/features/sceneLakeside.js',
   'js/features/sceneFireflies.js', 'js/features/sceneGifs.js', 'js/features/sceneVideos.js',
-  'js/features/clockmode.js', 'js/features/hidemode.js',
+  'js/features/clockmode.js', 'js/features/hidemode.js', 'js/features/sceneFrames.js',
   'js/features/rooLines.js', 'js/features/tasks.js', 'js/features/focus.js',
   'js/features/stats.js', 'js/features/countdowns.js', 'js/features/settings.js',
   'js/features/today.js', 'js/features/mascot.js',

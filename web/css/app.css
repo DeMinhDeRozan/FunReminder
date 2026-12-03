@@ -421,6 +421,10 @@ body:not(.fr-focus-dim) .fr-focus { background: radial-gradient(80% 70% at 50% 4
     display: block; background: center / cover no-repeat; image-rendering: pixelated; }
 /* the video backgrounds share that box exactly; `pixelated` is for the ASCII art, not for film */
 video.fr-photo { image-rendering: auto; pointer-events: none; }
+/* the live HTML backgrounds (Paris, Dubai, Sydney: see js/features/sceneFrames.js) are whole pages
+   in an iframe with the same box. It must never take a click or a scroll meant for the chat,
+   and its still sits behind it as the background until the page has drawn its first frame. */
+iframe.fr-photo { border: 0; pointer-events: none; image-rendering: auto; background-color: #030508; color-scheme: dark; }
 .fr-layer { position: absolute; overflow: visible; }
 /* readability scrim over every scene: darker at the top (header) and bottom (composer) */
 .fr-scene::after { content: ""; position: absolute; inset: 0; transition: opacity .32s var(--ease-out); background:
