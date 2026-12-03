@@ -21,6 +21,7 @@ import { initClockFace, clockFace } from './features/clockface.js';
 import { initViews } from './features/views.js';
 import { initMascot, mascot } from './features/mascot.js';
 import { openClockMode, closeClockMode } from './features/clockmode.js';
+import { openHideMode, closeHideMode, setHideMode, hideMode } from './features/hidemode.js';
 import { initPwa } from './pwa.js';
 
 const FR = window.FR = window.FR || {};
@@ -42,6 +43,9 @@ FR.playSfx = playSfx;   // used by the basketball alarm mode in index.html (resp
 FR.openPanel = openPanel; FR.closePanel = closePanel; FR.currentPanel = currentPanel;
 FR.openFocusMode = openFocusMode; FR.closeFocusMode = closeFocusMode;
 FR.openClockMode = openClockMode; FR.closeClockMode = closeClockMode;
+FR.openHideMode = openHideMode; FR.closeHideMode = closeHideMode;
+FR.setHideMode = setHideMode;   // 'all' (background only) or 'clock' (keep the clock face)
+FR.hideMode = hideMode;         // which one is up, or null
 FR.store = store;   // handy in the console: await FR.store.getTasks()
 
 async function boot() {
@@ -58,8 +62,11 @@ async function boot() {
     registerPanel({ id: 'events', title: 'Countdowns', short: 'Events', icon: 'events', render: renderEventsPanel });
     registerPanel({ id: 'stats', title: 'Progress', short: 'Stats', icon: 'stats', render: renderStatsPanel });
     registerPanel({ id: 'settings', title: 'Settings', icon: 'settings', render: renderSettingsPanel });
-    registerPanel({ id: 'clock', title: 'Clock mode', short: 'Clock', icon: 'clock', action: openClockMode });
-    mountShell(['today', 'tasks', 'focus', 'events', 'stats', 'clock', 'settings']);
+    // the rail entry that used to say "Clock" now says "Hide": it hides the chat and
+    // everything else, leaving the background - and, if that is how it was last used, the
+    // clock face on top of it. Clock mode lives in Settings > Clock.
+    registerPanel({ id: 'hide', title: 'Hide', short: 'Hide', icon: 'eye-off', action: openHideMode });
+    mountShell(['today', 'tasks', 'focus', 'events', 'stats', 'hide', 'settings']);
     mountTodayColumn();
     initViews();
 

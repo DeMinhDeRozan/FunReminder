@@ -64,6 +64,7 @@ export const DEFAULT_PREFS = {
     // layout (remembered across visits)
     'ui.chat': true,                      // chat panel open
     'ui.today': true,                     // Today column open (wide screens)
+    'ui.hideClock': false,                // Hide mode keeps the clock face (false = hide everything)
     // misc
     'onboarded': false,
     'lastSeenAt': 0

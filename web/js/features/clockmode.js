@@ -1,4 +1,15 @@
-/* Clock mode: the whole screen becomes a clock, with the live scene behind it.
+/* Clock mode: the whole screen becomes a clock, on nothing but black.
+ *
+ * It takes the entire screen - no chat, no Today column, no rail, no pills, no kangaroo,
+ * no sections of any kind - and the background (scene, GIF or video) is NOT shown: the
+ * point is a clock you can read across a dark room, and #000 is the only backdrop that
+ * doesn't glow at 3am. The browser's own Fullscreen API is requested on the way in so the
+ * address bar and the OS chrome go too; where that is refused (iOS Safari will not take a
+ * <div> fullscreen) the overlay alone is the fallback and looks the same, minus the chrome.
+ *
+ * Leaving - Esc, the Exit button, or the browser dropping out of fullscreen - puts the
+ * scene and the layout back exactly as they were: nothing is torn down on the way in, the
+ * body class alone does the hiding.
  *
  * Each digit is a column of numbers that slides so the current one sits in the
  * middle; its neighbours stay faintly visible above and below. It follows the
@@ -18,6 +29,23 @@ import { reducedMotion } from './scenes.js';
 import { countdownParts } from './countdowns.js';
 
 let overlay = null, timer = null, wakeLock = null, onKey = null, onVis = null, onPref = null;
+let onFull = null, wasFull = false;
+
+/* ---- native fullscreen, with every vendor spelling and every refusal swallowed ---- */
+const fullEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+function enterFull(el) {
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+    if (!fn) return Promise.resolve(false);              // iOS Safari: no fullscreen for a <div>
+    try {
+        const r = fn.call(el, { navigationUI: 'hide' });
+        return (r && r.then) ? r.then(() => true, () => false) : Promise.resolve(true);
+    } catch (e) { return Promise.resolve(false); }
+}
+function leaveFull() {
+    if (!fullEl()) return;
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
+    try { const r = fn && fn.call(document); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+}
 
 export const digitsOn = () => store.getPreference('clock.modeDigits') !== false;
 export function setDigits(on) { store.setPreference('clock.modeDigits', !!on); }
@@ -69,7 +97,11 @@ async function nextLine() {
 
 export function openClockMode() {
     if (overlay) return;
-    if (window.FR) { if (FR.closeFocusMode) FR.closeFocusMode(); if (FR.closePanel) FR.closePanel(); }
+    if (window.FR) {
+        if (FR.closeHideMode) FR.closeHideMode();
+        if (FR.closeFocusMode) FR.closeFocusMode();
+        if (FR.closePanel) FR.closePanel();
+    }
 
     const cols = {
         h1: column(2), h2: column(9),
@@ -89,11 +121,14 @@ export function openClockMode() {
 
     const digitsBtn = h('button', { class: 'fr-icon-btn', type: 'button', onclick: () => setDigits(!digitsOn()) });
 
+    /* fullscreen is asked for automatically below; this is the retry for when it was
+     * refused, so it only ever goes IN - coming out is what closes the whole mode. */
+    const fsBtn = h('button', { class: 'fr-icon-btn', type: 'button', 'aria-label': 'Full screen', title: 'Full screen',
+        html: icon('expand'), onclick: () => enterFull(overlay) });
+
     overlay = h('div', { class: 'fr-cm', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Clock' },
         h('div', { class: 'fr-cm-top' },
-            digitsBtn,
-            h('button', { class: 'fr-icon-btn', type: 'button', 'aria-label': 'Full screen', title: 'Full screen', html: icon('expand'),
-                onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {}); } }),
+            digitsBtn, fsBtn,
             h('button', { class: 'fr-btn', type: 'button', onclick: closeClockMode }, iconEl('close'), 'Exit')),
         time, live, date, next);
 
@@ -149,7 +184,22 @@ export function openClockMode() {
         if (e.detail.key === 'clock.seconds' || e.detail.key === '*') secWrap.hidden = !store.getPreference('clock.seconds');
     };
     store.addEventListener('pref', onPref);
+
+    /* the browser leaving fullscreen - Esc, F11, the OS, the swipe - leaves the mode too */
+    const o = overlay;
+    onFull = () => {
+        const inFull = fullEl() === o;
+        fsBtn.hidden = inFull;
+        if (wasFull && !inFull) closeClockMode();
+        wasFull = inFull;
+    };
+    document.addEventListener('fullscreenchange', onFull);
+    document.addEventListener('webkitfullscreenchange', onFull);
+    enterFull(overlay).then(ok => { if (overlay) { wasFull = ok && fullEl() === overlay; fsBtn.hidden = wasFull; } });
+
     requestWakeLock();
+    // the background has nothing to show while this is up, so it can stop decoding frames
+    try { document.dispatchEvent(new CustomEvent('fr-clockmode', { detail: { open: true } })); } catch (e) {}
     if (!matchMedia('(pointer: coarse)').matches) overlay.querySelector('.fr-btn').focus({ preventScroll: true });
 }
 
@@ -160,8 +210,16 @@ export function closeClockMode() {
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVis);
     if (onPref) { store.removeEventListener('pref', onPref); onPref = null; }
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (onFull) {
+        document.removeEventListener('fullscreenchange', onFull);
+        document.removeEventListener('webkitfullscreenchange', onFull);
+        onFull = null;
+    }
+    wasFull = false;
+    leaveFull();
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+    // the scene comes back: let it start moving again
+    try { document.dispatchEvent(new CustomEvent('fr-clockmode', { detail: { open: false } })); } catch (e) {}
     document.body.classList.remove('fr-cm-on', 'fr-cm-bare');
     o.classList.remove('in');
     setTimeout(() => o.remove(), 300);

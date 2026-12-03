@@ -65,6 +65,8 @@
     border: 1px solid rgba(0, 0, 0, .45); box-shadow: var(--edge-light); cursor: pointer;
     transition: color var(--fr-t), transform var(--fr-t) var(--ease-out);
 }
+/* the `hidden` attribute loses to the display above: say it again, louder */
+.fr-icon-btn[hidden] { display: none; }
 .fr-icon-btn:hover { color: var(--ink); }
 .fr-icon-btn:active { transform: scale(.94); }
 .fr-icon-btn.sm { width: 32px; height: 32px; }
@@ -417,9 +419,11 @@ body:not(.fr-focus-dim) .fr-focus { background: radial-gradient(80% 70% at 50% 4
    so this can never add a scrollbar. The background-image is the still, showing while the GIF loads. */
 .fr-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center;
     display: block; background: center / cover no-repeat; image-rendering: pixelated; }
+/* the video backgrounds share that box exactly; `pixelated` is for the ASCII art, not for film */
+video.fr-photo { image-rendering: auto; pointer-events: none; }
 .fr-layer { position: absolute; overflow: visible; }
 /* readability scrim over every scene: darker at the top (header) and bottom (composer) */
-.fr-scene::after { content: ""; position: absolute; inset: 0; background:
+.fr-scene::after { content: ""; position: absolute; inset: 0; transition: opacity .32s var(--ease-out); background:
     linear-gradient(180deg, rgba(6, 18, 20, .42) 0%, rgba(6, 18, 20, .12) 30%, rgba(6, 18, 20, .1) 60%, rgba(6, 18, 20, .5) 100%); }
 .fr-has-scene body, body.fr-has-scene { background: #0B1D20; }
 body.fr-has-scene::after { opacity: .55; }
@@ -548,21 +552,27 @@ body.fr-scene-lakeside .fr-scene::after { background: linear-gradient(180deg, rg
     position: fixed; inset: 0; z-index: 9992;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
     padding: 24px; opacity: 0; transition: opacity .35s var(--ease-out);
-    background: radial-gradient(90% 75% at 50% 45%, rgba(8, 24, 27, .3), rgba(3, 10, 12, .62));
+    /* pure black, on purpose: this is the across-a-dark-room clock, and the background
+       is deliberately not shown behind it (see .fr-cm-on .fr-scene below) */
+    background: #000;
     cursor: default; user-select: none; overflow: hidden;
 }
 .fr-cm.in { opacity: 1; }
 .fr-cm-top { position: absolute; top: calc(16px + env(safe-area-inset-top, 0px)); right: 16px; display: flex; gap: 8px; opacity: .25; transition: opacity var(--fr-t); }
 .fr-cm-top:hover, .fr-cm-top:focus-within { opacity: 1; }
-.fr-cm-on .wrapper, .fr-cm-on .profile-widget, .fr-cm-on .notif-banner, .fr-cm-on .fr-rail, .fr-cm-on .fr-today { visibility: hidden; }
+.fr-cm-on .wrapper, .fr-cm-on .profile-widget, .fr-cm-on .notif-banner, .fr-cm-on .fr-rail,
+.fr-cm-on .fr-today, .fr-cm-on .frc-stage { visibility: hidden; }
+/* the entire screen is the clock: the scene, GIF or video behind it is not shown.
+   `visibility` rather than `display`, so nothing is rebuilt and the layout comes back
+   exactly as it was when the mode closes (the video is paused by scenes.js). */
+.fr-cm-on .fr-scene { visibility: hidden; }
 /* digits on: they own the screen, so the chosen clock steps aside.
    digits off (.fr-cm-bare): the chosen clock has the screen to itself, at full strength. */
 .fr-cm-on .clock-face { visibility: hidden; }
 .fr-cm-on.fr-cm-bare .clock-face { visibility: visible; --clock-base: .34; }
 .fr-cm-on.fr-cm-bare:not(.fr-face-original):not(.fr-face-roman) .clock-face { --clock-base: .92; }
 .fr-cm-time[hidden] { display: none !important; }      /* the hidden attribute loses to display: flex */
-.fr-cm.bare { justify-content: flex-end; padding-bottom: clamp(18px, 6vh, 64px);
-    background: radial-gradient(90% 75% at 50% 45%, rgba(8, 24, 27, .12), rgba(3, 10, 12, .4)); }
+.fr-cm.bare { justify-content: flex-end; padding-bottom: clamp(18px, 6vh, 64px); }
 .fr-cm.bare .fr-cm-date { margin-top: 0; }
 /* with the digits gone there is room: let the chosen clock fill the screen */
 .clock-face { transition: opacity .6s ease, transform .4s var(--ease-out); }
@@ -598,7 +608,8 @@ body.fr-scene-lakeside .fr-scene::after { background: linear-gradient(180deg, rg
 .fr-cm-next[hidden] { display: none; }
 .fr-cm.still .fr-cm-stack, .fr-cm.still .fr-cm-d { transition: none; }
 .fr-cm.still .fr-cm-sep { animation: none; }
-.fr-cm:fullscreen { background: radial-gradient(90% 75% at 50% 45%, rgba(8, 24, 27, .35), rgba(3, 10, 12, .7)); }
+/* a :fullscreen element gets a UA background of its own, which is white in some builds */
+.fr-cm:fullscreen, .fr-cm:-webkit-full-screen { background: #000; }
 @media (max-width: 560px) {
     .fr-cm-time { --cm-cell: clamp(54px, 19vw, 96px); }
     .fr-cm-date { letter-spacing: .2em; }
@@ -606,6 +617,72 @@ body.fr-scene-lakeside .fr-scene::after { background: linear-gradient(180deg, rg
 @media (orientation: landscape) and (max-height: 500px) {
     .fr-cm-time { --cm-cell: clamp(48px, 22vh, 110px); }
     .fr-cm-date { margin-top: 18px; }
+}
+
+/* ---------------------------------------------------------------- hide mode (background, with or without the clock) */
+/* The opposite of clock mode, in two variants that are one class apart:
+     body.fr-hide-on                 hide everything - only the background is left.
+     body.fr-hide-on.fr-hide-clock   the same, except the clock face stays on top of it.
+   Either way the chat column goes (and the header clock and the ban banner with it), along
+   with Today, the rail, both pills, the edge button, the profile avatar and the kangaroo
+   stage. `visibility` again, so nothing is rebuilt and nothing shifts; .fr-scene itself is
+   untouched, so a drawn scene keeps animating, a GIF keeps playing and the video keeps
+   looping. Deliberately NOT hidden: .fr-toasts and #alarmFlash, which is how a fired alarm
+   or a ban still reaches the user (see js/features/hidemode.js). */
+.fr-hide-on .wrapper, .fr-hide-on .profile-widget,
+.fr-hide-on .notif-banner, .fr-hide-on .fr-rail, .fr-hide-on .fr-today,
+.fr-hide-on .fr-dock, .fr-hide-on .fr-edge, .fr-hide-on .frc-stage,
+.fr-hide-on .fr-sheet, .fr-hide-on .fr-scrim { visibility: hidden; }
+
+/* ---- the clock face: the one thing the two variants disagree about ----
+   Hiding it takes more than `visibility: hidden` on .clock-face. The chosen face layer
+   carries `.clock-face .fr-cf.on { visibility: visible }` further down this file, which is
+   both LATER and MORE SPECIFIC, so seven of the nine faces came straight back - faintly
+   with the chat open (--clock-base .2) and at full strength with it closed (.88). That was
+   the bug. Three things are needed: the parent, the layer that asks to be visible, and
+   --clock-base: 0 so a face added later cannot leak through its parent's opacity either.
+   The `:not(.fr-face-*)` selector exists only to outweigh the --clock-base rules that sit
+   beside .fr-cf; it selects exactly the same elements as the line above it. */
+body.fr-hide-on:not(.fr-hide-clock) .clock-face,
+body.fr-hide-on:not(.fr-hide-clock) .clock-face .fr-cf,
+body.fr-hide-on:not(.fr-hide-clock) .clock-face .fr-cf.on,
+body.fr-hide-on:not(.fr-hide-clock) .clock-face .clock-svg { visibility: hidden; }
+body.fr-hide-on:not(.fr-hide-clock) .clock-face,
+body.fr-hide-on:not(.fr-hide-clock):not(.fr-face-original):not(.fr-face-roman) .clock-face { --clock-base: 0; }
+
+/* keep-the-clock variant: the face owns the screen over the background, at the strength
+   clock mode gives it. `display` is forced because Background clock = Hidden sets
+   display: none, and asking for the clock is precisely what this variant does. */
+/* .55 rather than clock mode's .34: that one sits on pure black, this one has a photo or a
+   GIF behind it, and the enamel dial is thin lines. The seven rich faces take .92 either way. */
+body.fr-hide-on.fr-hide-clock .clock-face { display: grid; visibility: visible; --clock-base: .55; }
+body.fr-hide-on.fr-hide-clock:not(.fr-face-original):not(.fr-face-roman) .clock-face { --clock-base: .92; }
+@media (min-width: 900px) { body.fr-hide-on.fr-hide-clock .clock-face { transform: scale(1.22); } }
+/* the readability scrim has nothing left to make readable */
+.fr-hide-on .fr-scene::after { opacity: 0; }
+.fr-hide {
+    position: fixed; inset: 0; z-index: 9991;      /* over the app, under toasts and the alarm flash */
+    background: transparent; cursor: default; touch-action: manipulation;
+    opacity: 0; transition: opacity .32s var(--ease-out);
+}
+.fr-hide.in { opacity: 1; }
+/* the one control: fades out after a few seconds of no input, back on move, touch or focus */
+.fr-hide-ctl {
+    position: absolute; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%); opacity: 1; transition: opacity .5s var(--ease-out);
+    display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+    max-width: calc(100vw - 24px);
+}
+.fr-hide-ctl.idle { opacity: 0; }
+.fr-hide-ctl:hover, .fr-hide-ctl:focus-within { opacity: 1; }
+.fr-hide-exit, .fr-hide-clockbtn { gap: 8px; box-shadow: 0 10px 30px -12px rgba(0, 0, 0, .8); }
+/* the clock switch says which variant is on without a word of explanation */
+.fr-hide-clockbtn[aria-pressed="true"] { color: var(--brass-hi); border-color: rgba(217, 164, 65, .65); }
+/* reduced motion: the control still appears and disappears, it just doesn't animate */
+.fr-hide.still, .fr-hide.still .fr-hide-ctl,
+.fr-still .fr-hide, .fr-still .fr-hide-ctl, .fr-still .fr-scene::after { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+    .fr-hide, .fr-hide-ctl, .fr-scene::after { transition: none; }
 }
 
 /* ================================================================ panels you can close (chat + Today) */

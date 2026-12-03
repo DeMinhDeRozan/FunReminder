@@ -137,7 +137,7 @@ export function renderSettingsPanel(body) {
             h('div', { class: 'fr-grid2' },
                 field('Format', select([['24', '24-hour'], ['12', '12-hour']], P('clock.format'), set('clock.format'))),
                 field('Date', select([['short', 'TUE 24 NOV'], ['long', 'TUESDAY, 24 NOVEMBER'], ['numeric', '24/11/2026']], P('clock.date'), set('clock.date'))),
-                field('Its strength', select([['subtle', 'Subtle'], ['bold', 'Bold'], ['off', 'Hidden']], P('clock.dial'), set('clock.dial'))),
+                field('Background clock', select([['subtle', 'Subtle'], ['bold', 'Bold'], ['off', 'Hidden']], P('clock.dial'), set('clock.dial'))),
                 field('Clock size', select([['normal', 'Normal'], ['large', 'Large']], P('clock.size'), set('clock.size')))),
             toggle('Show seconds', P('clock.seconds'), set('clock.seconds')),
             field('Time zone', zoneSelect(P('clock.timezone'), set('clock.timezone'), true), 'The clock only. Reminders keep using your device time.'),
@@ -145,10 +145,21 @@ export function renderSettingsPanel(body) {
             toggle('Digital readout in Clock mode', P('clock.modeDigits'), set('clock.modeDigits'),
                 'Off: Clock mode shows only the clock type you picked above. Also switchable from the corner button in Clock mode.'),
             h('button', { class: 'fr-btn full', type: 'button', onclick: () => window.FR.openClockMode() }, iconEl('clock'), 'Open clock mode'),
-            h('p', { class: 'fr-hint' }, 'The whole screen becomes a clock over your background. Esc to come back.')),
+            h('p', { class: 'fr-hint' }, 'The whole screen becomes a clock on pure black: no background, no chat, no panels. Esc to come back.')),
         section('Layout',
-            toggle('Show the chat', chatOpen(), setChatOpen, 'Off leaves the background and the dock. The dock brings it back.'),
-            toggle('Show the Today column', todayOpen(), setTodayOpen, 'Wide screens only. On phones Today is a panel in the rail.')),
+            toggle('Show the chat', chatOpen(), setChatOpen, 'Off leaves the background, the clock and the dock. The dock brings it back.'),
+            // the same preference as "Background clock" under Clock, surfaced here because
+            // "hide the chat AND the clock, permanently" is a Layout question, not a clock one
+            toggle('Show the clock', P('clock.dial') !== 'off', v => {
+                store.setPreference('clock.dial', v ? 'subtle' : 'off');
+                if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+                refreshPanel('settings');
+            }, 'Off with the chat off too: only the background, and it stays that way next time. Same switch as Background clock under Clock.'),
+            toggle('Show the Today column', todayOpen(), setTodayOpen, 'Wide screens only. On phones Today is a panel in the rail.'),
+            h('div', { class: 'fr-grid2' },
+                h('button', { class: 'fr-btn full', type: 'button', onclick: () => window.FR.openHideMode('all') }, iconEl('eye-off'), 'Hide everything'),
+                h('button', { class: 'fr-btn full', type: 'button', onclick: () => window.FR.openHideMode('clock') }, iconEl('clock'), 'Hide, keep the clock')),
+            h('p', { class: 'fr-hint' }, 'For right now, either way: the chat, Today, the rail and the pills all go. Hide everything leaves the background on its own; Hide, keep the clock leaves the clock type picked above over it, big. The Clock button down in the corner switches between the two without leaving, Esc or a tap brings it all back, and the Hide button in the rail and on the dock repeats whichever you used last. For a background-only app that stays that way, turn the two switches above off instead.')),
         section('Kangaroo',
             toggle('Cheeky reactions', P('mascot.reactions'), set('mascot.reactions'), 'Stunts when someone tries to mess with the bot, or snoozes 3 times.'),
             toggle('Rude gesture', P('mascot.cheeky'), set('mascot.cheeky'), 'Off: Roo shakes a fist instead of the finger.'),

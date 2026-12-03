@@ -42,7 +42,16 @@ function paint() {
 export function initViews() {
     dock = h('div', { class: 'fr-dock' },
         h('button', { class: 'fr-dock-pill', type: 'button', onclick: () => setChatOpen(true) },
-            iconEl('chat'), h('span', null, 'Chat')));
+            iconEl('chat'), h('span', null, 'Chat')),
+        /* With the chat closed the rail only floats free on a wide screen - on a phone it
+         * goes invisible with the column it lives in, and hide mode would be unreachable.
+         * So the way in lives here too, through the FR bridge: this file stays independent
+         * of hidemode.js, exactly as it stays independent of today.js. */
+        h('button', { class: 'fr-dock-pill', type: 'button',
+            title: 'Hide the app and keep the background',
+            'aria-label': 'Hide the app and keep the background',
+            onclick: () => { if (window.FR && FR.openHideMode) FR.openHideMode(); } },
+            iconEl('eye-off'), h('span', null, 'Hide')));
     // "<" to pull the panel in, ">" to push it back out; the icon flips in CSS
     edge = h('button', { class: 'fr-edge', type: 'button', 'aria-controls': 'frToday',
         onclick: () => setTodayOpen(!todayOpen()) }, iconEl('chevron-left'));

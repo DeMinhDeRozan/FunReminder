@@ -8,6 +8,7 @@ import { W, H, L, defs, rng, glow, cloud, cloudDefs, waveBand, setCloudId } from
 import { lakeside, lakesideTick } from './sceneLakeside.js';
 import { fireflies } from './sceneFireflies.js';
 import { GIF_SCENES } from './sceneGifs.js';
+import { VIDEO_SCENES } from './sceneVideos.js';
 
 /* ---------------------------------------------------------------- beach */
 function beach(p) {
@@ -167,14 +168,29 @@ export const SCENES = [
     { id: 'grass', name: 'Grassfields', blurb: 'Wind through the meadow', ambient: 'meadow', draw: grass, tone: 'light' },
     { id: 'night', name: 'Night sky', blurb: 'Stars over the ranges', ambient: 'crickets', draw: night, tone: 'dark' },
     { id: 'fireflies', name: 'Fireflies', blurb: 'Mist, moonlight and fireflies', ambient: 'crickets', draw: fireflies, tone: 'dark' },
-    ...GIF_SCENES              // the GIFs in web/ASCII/ (pictures, not drawn scenes: see sceneGifs.js)
+    ...GIF_SCENES,             // the GIFs in web/ASCII/ (pictures, not drawn scenes: see sceneGifs.js)
+    ...VIDEO_SCENES            // the videos in web/ASCII/ (see sceneVideos.js)
 ];
 export const sceneById = id => SCENES.find(s => s.id === id) || SCENES[0];
 
 let layer = null, currentId = null;
 
+/* the still, used for a picker card and wherever the animation must not run */
+function stillImg(s, small) {
+    return `<img class="fr-photo" src="${s.poster}" alt="" decoding="async" draggable="false"` +
+        (small ? ' loading="lazy"' : '') + '>';
+}
+
 /* small = this is a picker thumbnail, so a scene may draw a cheaper version of itself */
 function renderScene(s, prefix, small) {
+    if (s.video) {
+        // a picker card and reduced motion both get the still, so NO video is fetched in either case
+        if (small || reducedMotion()) return stillImg(s, small);
+        // muted + playsinline + autoplay is the only combination every browser will start by itself;
+        // the still is the poster, so something is on screen before the first frame decodes
+        return `<video class="fr-photo fr-video" src="${s.video}" poster="${s.poster}" preload="auto"` +
+            ' muted loop playsinline autoplay disablepictureinpicture tabindex="-1" aria-hidden="true"></video>';
+    }
     if (s.img) {
         // the still stands in for the animation in the picker and whenever motion is reduced;
         // it is also the <img> background, so something is on screen while a big GIF loads
@@ -200,9 +216,21 @@ export function reducedMotion() {
 function applyMotion() {
     const still = reducedMotion();
     document.body.classList.toggle('fr-still', still);
-    // a picture scene has no CSS animation to pause: swap the GIF for its still, or back
+    // a picture or video scene has no CSS animation to pause: swap it for its still, or back
     const s = sceneById(currentId || store.getPreference('scene'));
-    if (s.img && currentId) { currentId = null; applyScene(s.id); }
+    if ((s.img || s.video) && currentId) { currentId = null; applyScene(s.id); }
+}
+
+/* The clip only plays when someone can actually see it: not in a hidden tab, and not
+ * behind Clock mode (which is black and covers it). Clock mode says so with a
+ * CustomEvent, so neither module has to know about the other. */
+let cmOpen = false;
+function syncVideo() {
+    const v = layer && layer.querySelector('video.fr-video');
+    if (!v) return;
+    v.muted = true;                                   // belt and braces: some engines ignore the attribute
+    if (document.hidden || cmOpen) { try { v.pause(); } catch (e) {} }
+    else { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
 }
 
 /* scenes that change with the time of day get a tick once a minute */
@@ -230,14 +258,15 @@ export function applyScene(id) {
     const b = document.body.classList;
     SCENES.forEach(x => b.remove('fr-scene-' + x.id));
     b.add('fr-scene-' + s.id);
-    b.toggle('fr-has-scene', !!(s.draw || s.img));
-    if (!s.draw && !s.img) { stopCycle(); layer.replaceChildren(); layer.hidden = true; return; }
+    b.toggle('fr-has-scene', !!(s.draw || s.img || s.video));
+    if (!s.draw && !s.img && !s.video) { stopCycle(); layer.replaceChildren(); layer.hidden = true; return; }
     layer.hidden = false;
     const next = document.createElement('div');
     next.className = 'fr-scene-art';
     next.innerHTML = renderScene(s, 'fr' + s.id + '-');
     layer.appendChild(next);
     startCycle(s, next);
+    syncVideo();
     // cross-fade: the old scene fades out underneath, then is removed
     requestAnimationFrame(() => next.classList.add('in'));
     const old = [...layer.children].filter(c => c !== next);
@@ -252,7 +281,7 @@ export function sceneThumb(id) {
     // the stage is 1600 units wide: scale it to exactly fill this thumbnail
     const fitThumb = () => { const w = el.clientWidth; if (w) el.style.setProperty('--u', (w / W).toFixed(5)); };
     if (window.ResizeObserver) new ResizeObserver(fitThumb).observe(el); else setTimeout(fitThumb, 0);
-    if (s.draw || s.img) { el.innerHTML = renderScene(s, 'frt' + s.id + '-', true); tickThumb(s, el); }
+    if (s.draw || s.img || s.video) { el.innerHTML = renderScene(s, 'frt' + s.id + '-', true); tickThumb(s, el); }
     else el.innerHTML = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="80" fill="none" stroke="#EEE7D2" stroke-opacity=".35" stroke-width="2"/><line x1="100" y1="100" x2="100" y2="50" stroke="#EEE7D2" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/><line x1="100" y1="100" x2="135" y2="112" stroke="#EEE7D2" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/><line x1="100" y1="110" x2="100" y2="35" stroke="#D9A441" stroke-width="1.5"/></svg>';
     return el;
 }
@@ -269,7 +298,12 @@ export function initScenes() {
     applyScene(store.getPreference('scene'));
     window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', applyMotion);
     // nothing animates in a hidden tab
-    document.addEventListener('visibilitychange', () => document.body.classList.toggle('fr-hidden-tab', document.hidden));
+    document.addEventListener('visibilitychange', () => {
+        document.body.classList.toggle('fr-hidden-tab', document.hidden);
+        syncVideo();
+    });
+    // Clock mode is black and covers the background: no point decoding frames behind it
+    document.addEventListener('fr-clockmode', e => { cmOpen = !!(e.detail && e.detail.open); syncVideo(); });
     store.addEventListener('pref', e => {
         const k = e.detail.key;
         if (k === 'scene' || k === '*') applyScene(store.getPreference('scene'));
