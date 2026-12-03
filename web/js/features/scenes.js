@@ -9,6 +9,7 @@ import { lakeside, lakesideTick } from './sceneLakeside.js';
 import { fireflies } from './sceneFireflies.js';
 import { GIF_SCENES } from './sceneGifs.js';
 import { VIDEO_SCENES } from './sceneVideos.js';
+import { FRAME_SCENES } from './sceneFrames.js';
 
 /* ---------------------------------------------------------------- beach */
 function beach(p) {
@@ -169,7 +170,8 @@ export const SCENES = [
     { id: 'night', name: 'Night sky', blurb: 'Stars over the ranges', ambient: 'crickets', draw: night, tone: 'dark' },
     { id: 'fireflies', name: 'Fireflies', blurb: 'Mist, moonlight and fireflies', ambient: 'crickets', draw: fireflies, tone: 'dark' },
     ...GIF_SCENES,             // the GIFs in web/ASCII/ (pictures, not drawn scenes: see sceneGifs.js)
-    ...VIDEO_SCENES            // the videos in web/ASCII/ (see sceneVideos.js)
+    ...VIDEO_SCENES,           // the videos in web/ASCII/ (see sceneVideos.js)
+    ...FRAME_SCENES            // the live HTML pages in web/ASCII/ (see sceneFrames.js)
 ];
 export const sceneById = id => SCENES.find(s => s.id === id) || SCENES[0];
 
@@ -183,6 +185,15 @@ function stillImg(s, small) {
 
 /* small = this is a picker thumbnail, so a scene may draw a cheaper version of itself */
 function renderScene(s, prefix, small) {
+    if (s.frame) {
+        // a picker card and reduced motion both get the still, so no page and no Three.js is loaded
+        if (small || reducedMotion()) return stillImg(s, small);
+        // a whole page behind the app: it takes no input (see iframe.fr-photo in app.css), and the
+        // still is its background so something is on screen while the page and its library load
+        const src = s.frameSrc ? s.frameSrc() : s.frame;
+        return `<iframe class="fr-photo fr-frame" src="${src}" title="" tabindex="-1" aria-hidden="true"` +
+            ` style="background-image:url(${s.poster})"></iframe>`;
+    }
     if (s.video) {
         // a picker card and reduced motion both get the still, so NO video is fetched in either case
         if (small || reducedMotion()) return stillImg(s, small);
@@ -218,7 +229,7 @@ function applyMotion() {
     document.body.classList.toggle('fr-still', still);
     // a picture or video scene has no CSS animation to pause: swap it for its still, or back
     const s = sceneById(currentId || store.getPreference('scene'));
-    if ((s.img || s.video) && currentId) { currentId = null; applyScene(s.id); }
+    if ((s.img || s.video || s.frame) && currentId) { currentId = null; applyScene(s.id); }
 }
 
 /* The clip only plays when someone can actually see it: not in a hidden tab, and not
@@ -231,6 +242,33 @@ function syncVideo() {
     v.muted = true;                                   // belt and braces: some engines ignore the attribute
     if (document.hidden || cmOpen) { try { v.pause(); } catch (e) {} }
     else { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+}
+/* a live page behind the app: the same rule as the clip. It already stops by itself in a
+ * hidden tab; Clock mode is the case it cannot see, so it is told through its pause()/resume(). */
+function frameApi(f) {
+    const s = sceneById(currentId);
+    try { return (s.api && f.contentWindow && f.contentWindow[s.api]) || null; } catch (e) { return null; }
+}
+function syncFrame() {
+    const f = layer && layer.querySelector('iframe.fr-frame');
+    const api = f && frameApi(f);
+    if (!api) return;
+    try { if (document.hidden || cmOpen) api.pause(); else api.resume(); } catch (e) {}
+}
+/* a page that never comes up (Three.js blocked by the network, no WebGL) gives way to its still */
+function watchFrame(art, s) {
+    const f = art.querySelector('iframe.fr-frame');
+    if (!f) return;
+    let tries = 0;
+    const check = () => {
+        if (!f.isConnected) return;                   // another scene was picked in the meantime
+        if (frameApi(f)) { syncFrame(); if (s.tick) tickThumb(s, art); return; }
+        if (++tries < 20) { setTimeout(check, 500); return; }
+        console.warn('[scene] ' + s.id + ' did not start; showing its still instead');
+        f.insertAdjacentHTML('afterend', stillImg(s, false));
+        f.remove();
+    };
+    f.addEventListener('load', check, { once: true });
 }
 
 /* scenes that change with the time of day get a tick once a minute */
@@ -258,8 +296,8 @@ export function applyScene(id) {
     const b = document.body.classList;
     SCENES.forEach(x => b.remove('fr-scene-' + x.id));
     b.add('fr-scene-' + s.id);
-    b.toggle('fr-has-scene', !!(s.draw || s.img || s.video));
-    if (!s.draw && !s.img && !s.video) { stopCycle(); layer.replaceChildren(); layer.hidden = true; return; }
+    b.toggle('fr-has-scene', !!(s.draw || s.img || s.video || s.frame));
+    if (!s.draw && !s.img && !s.video && !s.frame) { stopCycle(); layer.replaceChildren(); layer.hidden = true; return; }
     layer.hidden = false;
     const next = document.createElement('div');
     next.className = 'fr-scene-art';
@@ -267,6 +305,7 @@ export function applyScene(id) {
     layer.appendChild(next);
     startCycle(s, next);
     syncVideo();
+    if (s.frame) watchFrame(next, s);
     // cross-fade: the old scene fades out underneath, then is removed
     requestAnimationFrame(() => next.classList.add('in'));
     const old = [...layer.children].filter(c => c !== next);
@@ -281,7 +320,7 @@ export function sceneThumb(id) {
     // the stage is 1600 units wide: scale it to exactly fill this thumbnail
     const fitThumb = () => { const w = el.clientWidth; if (w) el.style.setProperty('--u', (w / W).toFixed(5)); };
     if (window.ResizeObserver) new ResizeObserver(fitThumb).observe(el); else setTimeout(fitThumb, 0);
-    if (s.draw || s.img || s.video) { el.innerHTML = renderScene(s, 'frt' + s.id + '-', true); tickThumb(s, el); }
+    if (s.draw || s.img || s.video || s.frame) { el.innerHTML = renderScene(s, 'frt' + s.id + '-', true); tickThumb(s, el); }
     else el.innerHTML = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="80" fill="none" stroke="#EEE7D2" stroke-opacity=".35" stroke-width="2"/><line x1="100" y1="100" x2="100" y2="50" stroke="#EEE7D2" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/><line x1="100" y1="100" x2="135" y2="112" stroke="#EEE7D2" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/><line x1="100" y1="110" x2="100" y2="35" stroke="#D9A441" stroke-width="1.5"/></svg>';
     return el;
 }
@@ -300,10 +339,10 @@ export function initScenes() {
     // nothing animates in a hidden tab
     document.addEventListener('visibilitychange', () => {
         document.body.classList.toggle('fr-hidden-tab', document.hidden);
-        syncVideo();
+        syncVideo(); syncFrame();
     });
     // Clock mode is black and covers the background: no point decoding frames behind it
-    document.addEventListener('fr-clockmode', e => { cmOpen = !!(e.detail && e.detail.open); syncVideo(); });
+    document.addEventListener('fr-clockmode', e => { cmOpen = !!(e.detail && e.detail.open); syncVideo(); syncFrame(); });
     store.addEventListener('pref', e => {
         const k = e.detail.key;
         if (k === 'scene' || k === '*') applyScene(store.getPreference('scene'));
