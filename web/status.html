@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FunReminder status: is Roo awake?</title>
+<meta name="description" content="Live reliability and cost of FunReminder: API availability, alarm timing, Lambda health and the real AWS bill, published hourly by a Lambda.">
+<meta name="theme-color" content="#09090B">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Same tokens as showcase.html, so /fr/ and /fr/status read as one site. */
+:root{
+  --bg:#09090B; --bg2:#0e0e12; --card:#111116; --ink:#ECECF1; --mute:#8E8E9C; --dim:#7b7b88;
+  --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.06);
+  --violet:#8B5CF6; --blue:#22D3EE; --amber:#F59E0B; --red:#FB5A3C; --mint:#34D399; --none:#2e2e35;
+  --sans:'Plus Jakarta Sans',Inter,system-ui,sans-serif;
+  --mono:'JetBrains Mono','Geist Mono',ui-monospace,Menlo,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{color-scheme:dark}
+body{margin:0;background:radial-gradient(1200px 500px at 20% -10%,rgba(139,92,246,.12),transparent 60%),radial-gradient(900px 420px at 100% 0,rgba(34,211,238,.08),transparent 60%),var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{width:100%;max-width:1100px;margin:0 auto;padding:0 24px}
+.nav{position:sticky;top:0;z-index:20;height:60px;display:flex;align-items:center;background:rgba(9,9,11,.8);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line2)}
+.nav .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none}
+.brand img{width:30px;height:30px;border-radius:50%;object-fit:cover;border:1px solid var(--line)}
+.nav-links{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;font-size:13px;font-weight:600;text-decoration:none;color:var(--ink);background:rgba(255,255,255,.03)}
+.btn:hover{border-color:rgba(255,255,255,.25)}
+.btn:focus-visible,.cell:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.hero{padding:44px 0 18px}
+.eyebrow{font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;letter-spacing:-.03em;margin:.25em 0 .3em}
+h2{font-size:22px;letter-spacing:-.02em;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 18px;max-width:68ch}
+.state{display:inline-flex;align-items:center;gap:10px;padding:9px 16px 9px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-weight:700}
+.state .ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:800 13px var(--mono);color:#09090B}
+.state.operational .ic{background:var(--mint)} .state.degraded .ic{background:var(--amber)} .state.unknown .ic{background:var(--dim)}
+.meta{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:14px;color:var(--mute);font-size:13px}
+.roo{display:flex;gap:12px;align-items:center;margin-top:18px;max-width:640px}
+.roo img{width:46px;height:46px;border-radius:50%;border:1px solid var(--line);object-fit:cover;flex:none}
+.roo p{margin:0;padding:10px 14px;border-radius:14px 14px 14px 4px;background:var(--card);border:1px solid var(--line);font-weight:600}
+.note{margin:14px 0 0;padding:10px 14px;border-radius:12px;border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.08);font-size:14px}
+.note[hidden]{display:none}
+section{padding:26px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{padding:16px;border-radius:16px;border:1px solid var(--line);background:var(--card);min-height:126px;display:flex;flex-direction:column;gap:4px}
+.tile .k{font-size:12.5px;color:var(--mute);font-weight:600;min-height:2.6em}
+.tile .v{font:700 30px/1.1 var(--mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.tile .v small{font-size:15px;color:var(--mute);font-weight:500;margin-left:2px}
+.tile .d{font-size:12.5px;color:var(--mute);margin-top:auto}
+.tile .d b{color:var(--ink);font-weight:600}
+.card{padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--card)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--mute);margin:10px 0 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:11px;height:11px;border-radius:3px;display:inline-block}
+.strip{display:grid;grid-template-columns:repeat(30,1fr);gap:3px;margin-top:12px}
+.cell{height:34px;border-radius:4px;cursor:default;position:relative}
+.cell.ok{background:var(--mint)} .cell.warn{background:var(--amber)} .cell.bad{background:var(--red)} .cell.none{background:var(--none)}
+.axis{display:flex;justify-content:space-between;font:500 11.5px var(--mono);color:var(--dim);margin-top:6px}
+svg.chart{display:block;width:100%;height:auto;overflow:visible}
+svg.chart text{font:500 11px var(--mono);fill:var(--dim)}
+svg.chart .grid{stroke:var(--line2);stroke-width:1}
+svg.chart .hit{fill:transparent}
+svg.chart .hit:hover+.bar,svg.chart .bar.on{filter:brightness(1.25)}
+.tip{position:fixed;z-index:50;pointer-events:none;padding:8px 10px;border-radius:10px;background:#1b1b22;border:1px solid var(--line);font:500 12.5px/1.45 var(--mono);box-shadow:0 8px 30px rgba(0,0,0,.45);opacity:0;transform:translate(-50%,calc(-100% - 10px));transition:opacity .12s}
+.tip.on{opacity:1}
+.tip b{color:var(--ink)}
+.two{display:grid;grid-template-columns:1.25fr 1fr;gap:12px;align-items:start}
+@media(max-width:820px){.two{grid-template-columns:1fr}}
+.late{position:relative;height:74px;margin:14px 10px 0}
+.late::before{content:'';position:absolute;left:0;right:0;top:40px;height:2px;background:var(--line)}
+.late .tick{position:absolute;top:36px;width:2px;height:10px;margin-left:-1px;background:var(--dim)}
+.late .tick span{position:absolute;top:14px;left:50%;transform:translateX(-50%);font:500 11px var(--mono);color:var(--dim);white-space:nowrap}
+.late .mk{position:absolute;top:0;width:0}
+.late .mk i{position:absolute;top:34px;left:-7px;width:14px;height:14px;border-radius:50%;background:var(--blue);border:2px solid var(--card)}
+.late .mk.p95 i{background:var(--violet)}
+.late .mk span{position:absolute;bottom:calc(100% - 30px);font:600 11.5px var(--mono);color:var(--ink);white-space:nowrap;transform:translateX(-50%)}
+.late .mk.p50 span{top:0}.late .mk.p95 span{top:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line2);vertical-align:top}
+th{font-size:12px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+td small{color:var(--mute);display:block;font-size:12.5px}
+.scroll{overflow-x:auto}
+.svc{display:grid;grid-template-columns:minmax(120px,1.3fr) 2fr auto;gap:8px 10px;align-items:center;font-size:13.5px}
+.svc .bar{height:10px;border-radius:0 4px 4px 0;background:var(--violet);min-width:2px}
+.svc .amt{font-family:var(--mono);font-variant-numeric:tabular-nums}
+details{margin-top:12px;color:var(--mute);font-size:13px}
+summary{cursor:pointer;width:max-content}
+.flow{display:flex;flex-wrap:wrap;gap:8px 6px;align-items:center;margin:4px 0 4px}
+.flow .n{padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.03);font-size:13px}
+.flow .n b{display:block;font-size:13.5px}
+.flow .n small{color:var(--mute)}
+.flow .ar{color:var(--dim);font-family:var(--mono)}
+ul.never{margin:8px 0 0;padding-left:18px;color:var(--mute)}
+.foot{padding:30px 0 50px;color:var(--dim);font-size:13px;border-top:1px solid var(--line2);margin-top:20px}
+.foot .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+.empty{color:var(--mute);font-style:italic}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media(max-width:560px){.strip{gap:2px}.cell{height:28px}.tile .v{font-size:24px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{padding:13px;min-height:0}.nav-links .opt{display:none}.thr{display:none}.wrap{padding:0 16px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="kangaroo.png" alt=""><span>FunReminder</span></a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a class="btn opt" href="./">Showcase</a>
+      <a class="btn" href="https://deminh.com/1/">Open the app</a>
+      <a class="btn opt" href="https://github.com/DeMinhDeRozan/FunReminder" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Status · Reliability · Cost</div>
+    <h1>Is Roo awake?</h1>
+    <p class="sub">Real numbers from the production stack, published every hour by a small Lambda: does the API answer, do alarms ring on time, and what does it all cost on AWS.</p>
+    <div class="state unknown" id="state" role="status"><span class="ic" aria-hidden="true">?</span><span id="stateText">Loading the numbers…</span></div>
+    <div class="meta"><span id="updated">&nbsp;</span><span id="sampleTag" hidden>Sample data, not live</span></div>
+    <div class="roo"><img src="kangaroo.png" alt="Roo the kangaroo"><p id="rooLine">Hang on, mate. Countin'.</p></div>
+    <p class="note" id="staleNote" hidden></p>
+  </div>
+
+  <section aria-labelledby="h-now">
+    <h2 id="h-now" class="sr">The headline numbers</h2>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section aria-labelledby="h-days">
+    <h2 id="h-days">Last 30 days</h2>
+    <p class="sub">Each square is one day (Melbourne time) of the reminder API. Server errors (5XX) count against it; bans and bad requests (4XX) don't, that's Roo working as intended.</p>
+    <div class="card">
+      <div class="strip" id="strip" role="list" aria-label="API availability per day"></div>
+      <div class="axis"><span id="axFrom"></span><span>today</span></div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--mint)"></i>100% · no server errors</span>
+        <span><i class="sw" style="background:var(--amber)"></i>99 to 99.9%</span>
+        <span><i class="sw" style="background:var(--red)"></i>below 99%</span>
+        <span><i class="sw" style="background:var(--none)"></i>no traffic</span>
+      </div>
+      <div style="margin-top:18px" id="reqChart"></div>
+      <details><summary>Show the 30 days as a table</summary><div class="scroll"><table id="dayTable"></table></div></details>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-alarms">
+    <h2 id="h-alarms">Do alarms ring on time?</h2>
+    <p class="sub">A reminder is due at the start of its minute. The open tab asks every 15 seconds, so a ring within a minute is the design. If nobody's around for 2 minutes, the sweeper takes over (Web Push, and an email for signed-in users).</p>
+    <div class="two">
+      <div class="card">
+        <div class="k" style="font-size:13px;color:var(--mute);font-weight:600">Time from due to ring, last 7 days</div>
+        <div class="late" id="late" aria-hidden="true"></div>
+        <p id="lateText" style="margin:22px 0 0;font-size:14px"></p>
+      </div>
+      <div class="card">
+        <div class="tiles" id="alarmTiles" style="grid-template-columns:1fr 1fr"></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-fns">
+    <h2 id="h-fns">The Lambdas</h2>
+    <p class="sub">Last 7 days. Duration p95: 95 out of 100 runs finished faster than this.</p>
+    <div class="card scroll"><table id="fnTable"></table></div>
+  </section>
+
+  <section aria-labelledby="h-cost">
+    <h2 id="h-cost">What it costs</h2>
+    <p class="sub" id="costScope">Usage charges on the AWS account, before credits, tax not included.</p>
+    <div class="two">
+      <div class="card">
+        <div class="tiles" id="costTiles" style="grid-template-columns:1fr 1fr"></div>
+        <div style="margin-top:16px" id="costChart"></div>
+        <details><summary>Show the daily costs as a table</summary><div class="scroll"><table id="costTable"></table></div></details>
+      </div>
+      <div class="card">
+        <div style="font-size:13px;color:var(--mute);font-weight:600;margin-bottom:12px">Where this month's money went</div>
+        <div class="svc" id="svc"></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-how">
+    <h2 id="h-how">How this page works</h2>
+    <div class="card">
+      <div class="flow">
+        <div class="n"><b>EventBridge Scheduler</b><small>every hour</small></div><span class="ar">→</span>
+        <div class="n"><b>Lambda StatusPublisher</b><small>Python, read-only on the app</small></div><span class="ar">→</span>
+        <div class="n"><b>CloudWatch</b><small>metrics + Logs Insights</small></div><span class="ar">+</span>
+        <div class="n"><b>Cost Explorer</b><small>once a day, US$0.01 a call</small></div><span class="ar">→</span>
+        <div class="n"><b>S3</b><small>one file: status.json</small></div><span class="ar">→</span>
+        <div class="n"><b>CloudFront + Cloudflare</b><small>this static page</small></div>
+      </div>
+      <p class="sub" style="margin:12px 0 0">The Lambda's IAM role can read metrics, query two log groups, ask Cost Explorer, and write exactly one S3 object. Nothing else. If one source fails, the rest still publish and that card says so.</p>
+      <div style="margin-top:12px;font-size:14px;font-weight:600">Never published here</div>
+      <ul class="never"><li>who you are: no user ids, emails or IP addresses</li><li>what you asked for: no reminder or prompt text</li><li>how the abuse filters decide: no rules, thresholds or schedules</li></ul>
+    </div>
+  </section>
+</main>
+
+<footer class="foot"><div class="wrap"><span>FunReminder, a personal project by DeMinh DeRozan Le.</span><span id="schemaNote"></span></div></footer>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+(function () {
+  'use strict';
+  var STALE_HOURS = 3;
+  var $ = function (id) { return document.getElementById(id); };
+  var qs = new URLSearchParams(location.search);
+
+  /* --- tiny DOM helper: text only, never innerHTML with data --- */
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      if (k === 'text') el.textContent = attrs[k];
+      else if (k === 'class') el.className = attrs[k];
+      else el.setAttribute(k, attrs[k]);
+    }
+    for (var i = 2; i < arguments.length; i++) {
+      var c = arguments[i];
+      if (c == null || c === false) continue;
+      el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    }
+    return el;
+  }
+  var NS = 'http://www.w3.org/2000/svg';
+  function s(tag, attrs) { var el = document.createElementNS(NS, tag); for (var k in attrs) el.setAttribute(k, attrs[k]); return el; }
+
+  /* --- formatting --- */
+  var nf = new Intl.NumberFormat('en-AU');
+  function num(n) { return n == null ? '–' : nf.format(n); }
+  function pctTxt(r, d) { return r == null ? '–' : (r * 100).toFixed(d == null ? 2 : d).replace(/\.?0+$/, '') + '%'; }
+  function money(n, cur) { return n == null ? '–' : (cur && cur !== 'USD' ? cur + ' ' : 'US$') + n.toFixed(2); }
+  function ms(n) { return n == null ? '–' : n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + ' s' : n + ' ms'; }
+  function secs(n) { return n == null ? '–' : n < 120 ? n + ' s' : Math.round(n / 60) + ' min'; }
+  function dayLabel(iso, long) {
+    var d = new Date(iso + 'T12:00:00Z');
+    return d.toLocaleDateString('en-AU', long ? { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  }
+  function ago(iso) {
+    var m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + ' min ago';
+    var hrs = Math.round(m / 60);
+    return hrs < 48 ? hrs + ' h ago' : Math.round(hrs / 24) + ' days ago';
+  }
+  function dayClass(a) { return a == null ? 'none' : a >= 0.99995 ? 'ok' : a >= 0.99 ? 'warn' : 'bad'; }
+  function failed(sec) { return !sec || sec.error; }
+
+  /* --- tooltip (mouse + keyboard focus) --- */
+  var tip = $('tip');
+  function showTip(el, lines) {
+    tip.replaceChildren();
+    lines.forEach(function (l, i) { if (i) tip.appendChild(h('br')); tip.appendChild(i === 0 ? h('b', { text: l }) : document.createTextNode(l)); });
+    var r = el.getBoundingClientRect();
+    tip.style.left = Math.min(window.innerWidth - 90, Math.max(90, r.left + r.width / 2)) + 'px';
+    tip.style.top = r.top + 'px';
+    tip.classList.add('on');
+  }
+  function hideTip() { tip.classList.remove('on'); }
+  function hover(el, lines) {
+    el.addEventListener('mouseenter', function () { showTip(el, lines); });
+    el.addEventListener('focus', function () { showTip(el, lines); });
+    el.addEventListener('mouseleave', hideTip);
+    el.addEventListener('blur', hideTip);
+  }
+
+  function tile(k, v, unit, d) {
+    return h('div', { class: 'tile' }, h('div', { class: 'k', text: k }),
+      h('div', { class: 'v' }, v, unit ? h('small', { text: unit }) : null), d ? h('div', { class: 'd' }, d) : null);
+  }
+  function unavailable(where) { where.replaceChildren(h('p', { class: 'empty', text: "Couldn't read this source on the last run. The rest of the page is current." })); }
+
+  /* --- single-series bar chart (magnitude, one hue, hover per bar) --- */
+  function barChart(rows, opt, host) {
+    var W = Math.max(280, Math.round((host && host.clientWidth) || 640)), H = 120, padB = 18, padT = 14;
+    var max = Math.max.apply(null, rows.map(function (r) { return r.v; }).concat([opt.minMax || 0]));
+    if (!max) max = 1;
+    var svg = s('svg', { class: 'chart', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': opt.label });
+    [0.5, 1].forEach(function (f) {
+      var y = padT + (H - padB - padT) * (1 - f);
+      svg.appendChild(s('line', { class: 'grid', x1: 52, x2: W, y1: y, y2: y }));
+      var t = s('text', { x: 46, y: y + 4, 'text-anchor': 'end' }); t.textContent = opt.fmt(max * f); svg.appendChild(t);
+    });
+    var G = 52, bw = (W - G) / rows.length, gap = Math.min(4, bw * 0.25);   // G: gutter for the value labels
+    rows.forEach(function (r, i) {
+      var hgt = Math.round((H - padB - padT) * (r.v / max));
+      var x = G + i * bw + gap / 2, w = bw - gap, y = H - padB - hgt;
+      var hit = s('rect', { class: 'hit', x: G + i * bw, y: 0, width: bw, height: H, tabindex: 0 });
+      var bar = s('path', { class: 'bar', fill: opt.color,
+        d: hgt < 1 ? 'M' + x + ',' + (H - padB) + 'h' + w : 'M' + x + ',' + (H - padB) + 'v' + (-(hgt - Math.min(4, hgt))) + 'q0,-' + Math.min(4, hgt) + ' ' + Math.min(4, w / 2) + ',-' + Math.min(4, hgt) + 'h' + (w - 2 * Math.min(4, w / 2)) + 'q' + Math.min(4, w / 2) + ',0 ' + Math.min(4, w / 2) + ',' + Math.min(4, hgt) + 'v' + (hgt - Math.min(4, hgt)) + 'z' });
+      if (hgt < 1) bar.setAttribute('stroke', opt.color), bar.setAttribute('stroke-width', 2);
+      svg.appendChild(hit); svg.appendChild(bar);
+      hover(hit, opt.tip(r));
+    });
+    svg.appendChild(s('line', { class: 'grid', x1: 52, x2: W, y1: H - padB, y2: H - padB }));
+    [0, rows.length - 1].forEach(function (i) {
+      var t = s('text', { x: i ? W : 52, y: H - 3, 'text-anchor': i ? 'end' : 'start' }); t.textContent = rows[i].label; svg.appendChild(t);
+    });
+    return svg;
+  }
+
+  /* ====================================================== render */
+  function render(d) {
+    var stale = (Date.now() - Date.parse(d.generated_at)) / 3600000 > STALE_HOURS;
+    var st = stale ? 'unknown' : (d.overall && d.overall.state) || 'unknown';
+    var STATES = {
+      operational: ['✓', 'All good: Roo is awake'],
+      degraded: ['!', 'Degraded: something is wobbly'],
+      unknown: ['?', "Not sure: the numbers are old"]
+    };
+    $('state').className = 'state ' + st;
+    $('state').firstChild.textContent = STATES[st][0];
+    $('stateText').textContent = STATES[st][1];
+    $('updated').textContent = 'Updated ' + ago(d.generated_at) + ' · refreshes hourly';
+    if (stale) {
+      $('staleNote').hidden = false;
+      $('staleNote').textContent = 'These numbers are ' + ago(d.generated_at).replace(' ago', '') + ' old. The publisher normally runs every hour, so it has probably stopped. The app itself may be fine.';
+    }
+    var LINES = {
+      operational: ["Awake, alert, and judging your to-do list.", "Nothing's broken. Don't get used to it.", "All green, mate. Go do your actual work."],
+      degraded: ["Bit of a wobble. I'm on it. Probably.", "Something's crook. Not my fault, obviously."],
+      unknown: ["Me publisher's gone walkabout. Back soon, hopefully."]
+    };
+    var pool = LINES[st];
+    $('rooLine').textContent = pool[Math.floor(Math.random() * pool.length)];
+
+    /* headline tiles */
+    var tiles = $('tiles'); tiles.replaceChildren();
+    var api = d.api || {};
+    if (failed(api)) tiles.appendChild(tile('API availability', '–', '', "Couldn't read metrics this run"));
+    else {
+      var a24 = api.window_24h, a7 = api.window_7d;
+      tiles.appendChild(tile('Availability · 24 h', a24.availability == null ? 'idle' : pctTxt(a24.availability), '',
+        h('span', null, num(a24.requests) + ' requests, ', h('b', { text: num(a24.errors_5xx) }), ' server errors')));
+      tiles.appendChild(tile('Availability · 7 days', pctTxt(a7.availability), '', num(a7.requests) + ' requests · ' + num(a7.errors_4xx) + ' refused (4XX)'));
+      tiles.appendChild(tile('Response, median · 24 h', ms(a24.latency_p50_ms), '',
+        h('span', null, '95th percentile ', h('b', { text: ms(a24.latency_p95_ms) }), ', the AI parse is the slow part')));
+    }
+    var al = d.alarms || {};
+    tiles.appendChild(failed(al) ? tile('Alarms on time · 7 days', '–', '', "Couldn't read the logs this run")
+      : tile('Alarms within 1 min · 7 days', al.within_60s == null ? 'none yet' : pctTxt(al.within_60s, 1), '', num(al.rung) + ' rang in an open tab'));
+    var c = d.cost || {};
+    tiles.appendChild(failed(c) ? tile('AWS bill this month', '–', '', "Cost Explorer didn't answer")
+      : tile('AWS bill this month', money(c.month_to_date, c.currency), '', h('span', null, 'last month ', h('b', { text: money(c.last_month && c.last_month.total, c.currency) }))));
+
+    /* 30-day strip + requests chart + table */
+    var strip = $('strip'); strip.replaceChildren();
+    if (failed(api)) { unavailable($('reqChart')); }
+    else {
+      var days = api.daily || [];
+      $('axFrom').textContent = days.length ? dayLabel(days[0].date) : '';
+      days.forEach(function (dd) {
+        var cls = dayClass(dd.availability);
+        var label = dayLabel(dd.date, true) + ': ' + (dd.availability == null ? 'no traffic' : pctTxt(dd.availability) + ' available');
+        var cell = h('div', { class: 'cell ' + cls, role: 'listitem', tabindex: 0, 'aria-label': label + ', ' + dd.requests + ' requests, ' + dd.errors_5xx + ' server errors' });
+        hover(cell, [dayLabel(dd.date, true), dd.availability == null ? 'no traffic' : pctTxt(dd.availability) + ' available', num(dd.requests) + ' requests', num(dd.errors_5xx) + ' server errors (5XX)', num(dd.errors_4xx) + ' refused (4XX)']);
+        strip.appendChild(cell);
+      });
+      var rq = $('reqChart');
+      rq.replaceChildren(h('div', { style: 'font-size:13px;color:var(--mute);font-weight:600;margin-bottom:6px', text: 'Requests per day' }));
+      rq.appendChild(barChart(days.map(function (dd) { return { v: dd.requests, label: dayLabel(dd.date), d: dd }; }), {
+          label: 'Requests per day, last 30 days', color: 'var(--blue)', minMax: 10, fmt: function (v) { return num(Math.round(v)); },
+          tip: function (r) { return [dayLabel(r.d.date, true), num(r.d.requests) + ' requests', num(r.d.errors_5xx) + ' server errors']; }
+        }, rq));
+      var t = $('dayTable'); t.replaceChildren(h('tr', null, h('th', { text: 'Day' }), h('th', { class: 'n', text: 'Requests' }), h('th', { class: 'n', text: '5XX' }), h('th', { class: 'n', text: '4XX' }), h('th', { class: 'n', text: 'Available' })));
+      days.slice().reverse().forEach(function (dd) {
+        t.appendChild(h('tr', null, h('td', { text: dayLabel(dd.date, true) }), h('td', { class: 'n', text: num(dd.requests) }), h('td', { class: 'n', text: num(dd.errors_5xx) }), h('td', { class: 'n', text: num(dd.errors_4xx) }), h('td', { class: 'n', text: dd.availability == null ? '–' : pctTxt(dd.availability) })));
+      });
+    }
+
+    /* alarms */
+    var lateEl = $('late'); lateEl.replaceChildren();
+    var at = $('alarmTiles'); at.replaceChildren();
+    if (failed(al)) { unavailable(at); $('lateText').textContent = ''; }
+    else {
+      var SCALE = 120;
+      [0, 15, 30, 60, 120].forEach(function (sec) {
+        lateEl.appendChild(h('div', { class: 'tick', style: 'left:' + (sec / SCALE * 100) + '%' }, h('span', { text: sec === 120 ? '2 min' : sec + ' s' })));
+      });
+      if (al.rung) {
+        [['p50', al.lateness_p50_s, 'median'], ['p95', al.lateness_p95_s, 'p95']].forEach(function (m) {
+          var x = Math.min(100, (m[1] / SCALE) * 100);
+          lateEl.appendChild(h('div', { class: 'mk ' + m[0], style: 'left:' + x + '%' }, h('span', { text: m[2] + ' ' + secs(m[1]) }), h('i', { title: m[2] + ' ' + secs(m[1]) })));
+        });
+        $('lateText').textContent = 'Half of the alarms rang within ' + secs(al.lateness_p50_s) + ' of their minute, and 95% within ' + secs(al.lateness_p95_s) + '.';
+      } else {
+        $('lateText').textContent = 'No alarm rang in an open tab this week. Quiet week, or everyone closed the tab.';
+      }
+      at.appendChild(tile('Rang in an open tab', num(al.rung), '', 'last 7 days'));
+      at.appendChild(tile('Caught by the sweeper', num(al.caught_by_sweeper), '', 'tab closed, so Push took over'));
+      at.appendChild(tile('Reminder emails sent', num(al.emails_sent), '', 'signed-in users who were away'));
+      at.appendChild(tile('Too late to ring', num(al.expired), '', 'over an hour overdue, retired quietly'));
+    }
+
+    /* functions */
+    var ft = $('fnTable'); ft.replaceChildren();
+    if (failed(d.functions)) unavailable(ft);
+    else {
+      ft.appendChild(h('tr', null, h('th', { text: 'Function' }), h('th', { class: 'n', text: 'Runs' }), h('th', { class: 'n', text: 'Errors' }), h('th', { class: 'n thr', text: 'Throttled' }), h('th', { class: 'n', text: 'Duration p95' })));
+      d.functions.forEach(function (f) {
+        ft.appendChild(h('tr', null,
+          h('td', null, h('span', { style: 'font-family:var(--mono);font-weight:600', text: f.name }), f.role ? h('small', { text: f.role }) : null),
+          h('td', { class: 'n', text: num(f.invocations_7d) }),
+          h('td', { class: 'n' }, f.errors_7d ? h('span', { style: 'color:var(--amber)', text: '! ' + num(f.errors_7d) }) : '0'),
+          h('td', { class: 'n thr', text: num(f.throttles_7d) }),
+          h('td', { class: 'n', text: ms(f.duration_p95_ms_7d) })));
+      });
+    }
+
+    /* cost */
+    var ct = $('costTiles'); ct.replaceChildren();
+    var svc = $('svc'); svc.replaceChildren();
+    if (failed(c)) { unavailable(ct); unavailable(svc); $('costChart').replaceChildren(); }
+    else {
+      $('costScope').textContent = 'Usage charges on the whole AWS account (this app plus a couple of small side projects), before credits, tax not included. Cost Explorer is asked once a day, last on ' +
+        new Date(c.updated_at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.';
+      var mm = new Date(c.month + '-15T00:00:00Z').toLocaleDateString('en-AU', { month: 'long', timeZone: 'UTC' });
+      var lm = c.last_month ? new Date(c.last_month.month + '-15T00:00:00Z').toLocaleDateString('en-AU', { month: 'long', timeZone: 'UTC' }) : '';
+      ct.appendChild(tile(mm + ' so far', money(c.month_to_date, c.currency)));
+      ct.appendChild(tile(lm + ', whole month', money(c.last_month && c.last_month.total, c.currency)));
+      var daysC = c.daily || [];
+      if (daysC.length) {
+        var cc = $('costChart');
+        cc.replaceChildren(h('div', { style: 'font-size:13px;color:var(--mute);font-weight:600;margin-bottom:6px', text: 'Per day this month' }));
+        cc.appendChild(barChart(daysC.map(function (x) { return { v: x.amount, label: dayLabel(x.date), d: x }; }), {
+            label: 'AWS usage cost per day this month', color: 'var(--violet)', minMax: 0.05, fmt: function (v) { return money(v, c.currency); },
+            tip: function (r) { return [dayLabel(r.d.date, true), money(r.d.amount, c.currency)]; }
+          }, cc));
+        var tt = $('costTable'); tt.replaceChildren(h('tr', null, h('th', { text: 'Day (UTC)' }), h('th', { class: 'n', text: 'Cost' })));
+        daysC.slice().reverse().forEach(function (x) { tt.appendChild(h('tr', null, h('td', { text: dayLabel(x.date, true) }), h('td', { class: 'n', text: money(x.amount, c.currency) }))); });
+      }
+      var list = c.services || [];
+      if (!list.length) svc.appendChild(h('p', { class: 'empty', text: 'Nothing charged yet this month. Free tier doing its job.' }));
+      var top = Math.max.apply(null, list.map(function (x) { return x.amount; }).concat([0.01]));
+      list.forEach(function (x) {
+        svc.appendChild(h('span', { text: x.name.replace(/^(Amazon|AWS) /, '') }));
+        svc.appendChild(h('div', null, h('div', { class: 'bar', style: 'width:' + Math.max(1, x.amount / top * 100) + '%' })));
+        svc.appendChild(h('span', { class: 'amt', text: money(x.amount, c.currency) }));
+      });
+    }
+    $('schemaNote').textContent = 'Data schema v' + d.schema + (d.sections_failed && d.sections_failed.length ? ' · last run missed: ' + d.sections_failed.join(', ') : '');
+  }
+
+  function fail() {
+    $('state').className = 'state unknown';
+    $('stateText').textContent = 'No status data yet';
+    $('updated').textContent = 'The publisher has not written status.json, or it could not be loaded.';
+    $('rooLine').textContent = "Nothin' to show ya yet. Come back after smoko.";
+    ['tiles', 'reqChart', 'alarmTiles', 'fnTable', 'costTiles', 'svc'].forEach(function (id) { unavailable($(id)); });
+  }
+
+  /* ?sample: a built-in example, clearly labelled, for previews before the Lambda exists */
+  function sample() {
+    var now = Date.now(), days = [], cd = [];
+    for (var i = 29; i >= 0; i--) {
+      var dt = new Date(now - i * 864e5).toISOString().slice(0, 10), rq = 40 + Math.round(60 * Math.abs(Math.sin(i * 1.7)));
+      var e5 = i === 11 ? 2 : 0;
+      days.push({ date: dt, requests: i === 20 ? 0 : rq, errors_5xx: i === 20 ? 0 : e5, errors_4xx: i % 5, availability: i === 20 ? null : (rq - e5) / rq });
+    }
+    var start = new Date(); start.setUTCDate(1);
+    for (var t = new Date(start); t <= new Date(); t.setUTCDate(t.getUTCDate() + 1)) cd.push({ date: t.toISOString().slice(0, 10), amount: Math.round((0.05 + Math.random() * 0.25) * 100) / 100 });
+    return {
+      schema: 1, generated_at: new Date(now - 17 * 60000).toISOString(), overall: { state: 'operational', reasons: [] }, sections_failed: [],
+      api: { window_24h: { requests: 87, errors_5xx: 0, errors_4xx: 3, availability: 1, latency_p50_ms: 380, latency_p95_ms: 2950 },
+             window_7d: { requests: 612, errors_5xx: 2, errors_4xx: 21, availability: 0.99673 }, daily: days },
+      functions: [
+        { name: 'deminh17', role: 'Reads your reminder (Bedrock), checks limits and bans, saves it', invocations_7d: 640, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 2810 },
+        { name: 'CheckReminder', role: "Answers the page's poll and rings due reminders", invocations_7d: 9120, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 96 },
+        { name: 'PendingSweeper', role: 'Every minute: catches reminders nobody was around to hear', invocations_7d: 10080, errors_7d: 1, throttles_7d: 0, duration_p95_ms_7d: 410 },
+        { name: 'remindyoubro-push-sender', role: 'Sends the Web Push notification', invocations_7d: 37, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 640 }],
+      alarms: { window_days: 7, rung: 58, lateness_p50_s: 21, lateness_p95_s: 49, within_60s: 0.983, expired: 3, caught_by_sweeper: 12, emails_sent: 4 },
+      cost: { updated_at: new Date(now - 5 * 3600000).toISOString(), scope: 'account', basis: 'usage', currency: 'USD', month: cd[0].date.slice(0, 7),
+              month_to_date: Math.round(cd.reduce(function (a, b) { return a + b.amount; }, 0) * 100) / 100, last_month: { month: '2026-11', total: 6.42 }, daily: cd,
+              services: [{ name: 'Amazon Bedrock', amount: 1.12 }, { name: 'Amazon CloudFront', amount: 0.41 }, { name: 'AWS Key Management Service', amount: 0.27 }, { name: 'Amazon CloudWatch', amount: 0.18 }, { name: 'Amazon Simple Storage Service', amount: 0.05 }, { name: 'Other services', amount: 0.04 }] }
+    };
+  }
+
+  var last = null, rt = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(rt);
+    rt = setTimeout(function () { if (last) render(last); }, 200);
+  });
+  var _render = render;
+  render = function (d) { last = d; _render(d); };
+
+  if (qs.has('sample')) {
+    $('sampleTag').hidden = false;
+    render(sample());
+  } else {
+    fetch('status/status.json', { cache: 'no-cache' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) { if (!d || d.schema !== 1 || !d.generated_at) throw new Error('schema'); render(d); })
+      .catch(fail);
+  }
+  window.__status = { render: render };   // used by tools/test_status.py
+})();
+</script>
+</body>
+</html>

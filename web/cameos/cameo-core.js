@@ -52,6 +52,14 @@
         return imgsReady;
     }
 
+    function loadExtra(def) {
+        var list = (def && def.images) || [];
+        return Promise.all(list.map(function (f) {
+            var im = new Image(); im.src = BASE + f;
+            return (im.decode ? im.decode() : new Promise(function (r) { im.onload = r; })).catch(function () {});
+        }));
+    }
+
     /* ---------- tiny helpers ---------- */
     function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
     function T(x, y, r, sx, sy) {
@@ -148,13 +156,15 @@
             '<path d="M-24,-96 C-20,-104 -10,-110 0,-112" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="5" stroke-linecap="round"/>' +
             '<g data-slot="torso">' + slot('torso') + '</g>' +
             '<g transform="translate(4,-121)"><g data-j="head"><g data-j="headS">' +
-              '<image href="' + o._head + '" x="' + HEAD.x + '" y="' + HEAD.y + '" width="' + HEAD.w + '" height="' + HEAD.h + '"/>' +
+              slot('hairBack') +                                  // FR: drawn behind the photo head (e.g. a mullet)
+              (o.headArt != null ? o.headArt :                    // FR: a performance may draw its own head instead of the photo
+              '<image href="' + o._head + '" x="' + HEAD.x + '" y="' + HEAD.y + '" width="' + HEAD.w + '" height="' + HEAD.h + '"/>') +
               (o.neck || '') +
-              eyeSVG('L', -18, -74) + eyeSVG('R', 19, -75) +
-              '<g data-j="blush" opacity="0"><ellipse cx="-36" cy="-44" rx="13" ry="7" fill="#E0564A" opacity=".55"/><ellipse cx="40" cy="-44" rx="13" ry="7" fill="#E0564A" opacity=".55"/></g>' +
-              '<g data-j="shades"><image href="' + o._shades + '" x="' + HEAD.x + '" y="' + HEAD.y + '" width="' + HEAD.w + '" height="' + HEAD.h + '"/>' + slot('shades') + '</g>' +
-              '<g transform="translate(-18,-95)"><g data-j="browL"><path d="M-13,3 C-6,-4 6,-5 13,-1" fill="none" stroke="#1E1612" stroke-width="5.5" stroke-linecap="round"/></g></g>' +
-              '<g transform="translate(19,-96)"><g data-j="browR"><path d="M-13,-1 C-6,-5 6,-4 13,3" fill="none" stroke="#1E1612" stroke-width="5.5" stroke-linecap="round"/></g></g>' +
+              (o.noFace ? '' : eyeSVG('L', -18, -74) + eyeSVG('R', 19, -75)) +   // FR: noFace = the head art already has its own face
+              (o.noFace ? '' : '<g data-j="blush" opacity="0"><ellipse cx="-36" cy="-44" rx="13" ry="7" fill="#E0564A" opacity=".55"/><ellipse cx="40" cy="-44" rx="13" ry="7" fill="#E0564A" opacity=".55"/></g>') +
+              '<g data-j="shades">' + (o.shadesArt != null ? o.shadesArt : '<image href="' + o._shades + '" x="' + HEAD.x + '" y="' + HEAD.y + '" width="' + HEAD.w + '" height="' + HEAD.h + '"/>') + slot('shades') + '</g>' +
+              (o.noFace ? '' : '<g transform="translate(-18,-95)"><g data-j="browL"><path d="M-13,3 C-6,-4 6,-5 13,-1" fill="none" stroke="#1E1612" stroke-width="5.5" stroke-linecap="round"/></g></g>' +
+              '<g transform="translate(19,-96)"><g data-j="browR"><path d="M-13,-1 C-6,-5 6,-4 13,3" fill="none" stroke="#1E1612" stroke-width="5.5" stroke-linecap="round"/></g></g>') +
               '<g data-j="hat">' + slot('hat') + '</g>' +
               slot('face') +
               '<circle data-m="headTop" cx="0" cy="-118" r=".8" fill="none"/>' +
@@ -315,7 +325,8 @@
             ctx.at(t, function () {
                 var r = anchor.getBoundingClientRect();
                 var x = r.left + r.width / 2, y = r.top;
-                b.style.left = Math.round(clamp(x, 120, window.innerWidth - 120)) + 'px';
+                var half = Math.max(120, b.offsetWidth / 2 + 8);   // FR: keep a long (wrapped) bubble fully on a phone screen
+                b.style.left = Math.round(clamp(x, half, window.innerWidth - half)) + 'px';
                 b.style.top = Math.round(Math.max(70, y - 12)) + 'px';
                 b.classList.add('show');
                 b.animate([{ opacity: 0, transform: 'translate(-50%,-100%) scale(.4) rotate(-6deg)' },
@@ -342,7 +353,8 @@
                     if (bub) {
                         var hb = ctx.roo_last && ctx.roo_last.m.headTop;
                         var rr = (hb || S.svg).getBoundingClientRect();
-                        bub.style.left = Math.round(clamp(rr.left + rr.width / 2, 120, window.innerWidth - 120)) + 'px';
+                        var bh = Math.max(120, bub.offsetWidth / 2 + 8);
+                        bub.style.left = Math.round(clamp(rr.left + rr.width / 2, bh, window.innerWidth - bh)) + 'px';
                         bub.style.top = Math.round(Math.max(70, rr.top - 12)) + 'px';
                         bub.style.transform = 'translate(-50%,-100%)';
                         bub.classList.add('show');
@@ -437,6 +449,8 @@
         }
         busy = true;
         return Promise.all([C.registry[id] ? null : loadScript(BASE + id + '.js'), loadImgs()]).then(function (res) {
+            return loadExtra(C.registry[id]).then(function () { return res; });
+        }).then(function (res) {
             var def = C.registry[id];
             if (!def) throw new Error('cameo not registered: ' + id);
             lastId = id;
@@ -453,6 +467,8 @@
     C.freeze = function (id, t, opts) {
         opts = opts || {};
         return Promise.all([C.registry[id] ? null : loadScript(BASE + id + '.js'), loadImgs()]).then(function (res) {
+            return loadExtra(C.registry[id]).then(function () { return res; });
+        }).then(function (res) {
             document.querySelectorAll('.frc-stage').forEach(function (n) { n.remove(); });
             var def = C.registry[id], ctx = makeCtx(def, res[1], opts);
             def.build(ctx); ctx.seek(t);

@@ -32,6 +32,21 @@ export const LINES = {
         firstTask: ['First one, legend!', 'And we’re off!'],
         streak: ['Don’t break it now!', 'Streak’s lookin’ tidy.'],
         milestone: ['Look at you go!', 'Bloody oath!']
+    },
+    /* the hello on every visit (greeting.js): {name} = the name part of the email, {days}, {time} */
+    hello: {
+        default: ['Oi {name}! Look what the cat dragged in.', '{name}, ya galah. Back for more?', "Strewth, it's {name}. Hide the biscuits.",
+            'Took ya long enough, {name}.', "Oi oi, {name}. What've ya forgotten this time?", "{name}! Thought ya'd carked it, mate.",
+            "Righto {name}, what are we procrastinatin' today?"],
+        first: ["G'day {name}, I'm Roo. I remember stuff so you don't have to.", "New face! G'day {name}. Don't make me regret this."],
+        guest: ['Oi, stranger. Log in so I know who to sledge.', "G'day, mystery guest. Two reminders, no funny business.", 'Who let you in? Log in, legend.', 'No name tag? Bold move, mate.'],
+        late: ["{name}, it's {time}. Go to bed, ya drongo.", "Burnin' the midnight oil, {name}? Set a reminder and kip.", '{time}, {name}? Even the possums are asleep.'],
+        away: ["{name}! {days} days, mate. Where've ya been hidin'?", '{days} days, {name}. I nearly gave ya desk away.', 'Oh, NOW ya remember me, {name}? {days} days.'],
+        quick: ['Ya just left, {name}. Miss me already?', 'Back already, {name}? Clingy.', '{name} again. Forget ya keys?'],
+        monday: ['Monday, {name}. Chin up, ya sook.', "Mornin' {name}. It's Monday, cop it sweet."],
+        morning: ["Mornin' {name}. Coffee first, then we talk.", "Up early, {name}? Who ya tryin' to impress?"],
+        friday: ['Friday arvo, {name}. One reminder, then the pub.', "Nearly beer o'clock, {name}. Don't stuff it up."],
+        banned: ['Back from the sin bin, {name}? Behave.', 'Still benched, {name}. Shoot some hoops, ya ratbag.']
     }
 };
 

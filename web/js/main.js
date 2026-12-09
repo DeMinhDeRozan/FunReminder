@@ -20,6 +20,7 @@ import { renderToday, mountTodayColumn, openTodayView } from './features/today.j
 import { initClockFace, clockFace } from './features/clockface.js';
 import { initViews } from './features/views.js';
 import { initMascot, mascot } from './features/mascot.js';
+import { initGreeting } from './features/greeting.js';
 import { openClockMode, closeClockMode } from './features/clockmode.js';
 import { openHideMode, closeHideMode, setHideMode, hideMode } from './features/hidemode.js';
 import { initPwa } from './pwa.js';
@@ -70,7 +71,10 @@ async function boot() {
     mountTodayColumn();
     initViews();
 
+    // read before initMascot marks the visit as onboarded and before the due checker updates lastSeenAt
+    const visit = { prevSeen: store.getPreference('lastSeenAt') || 0, firstVisit: !store.getPreference('onboarded') };
     initMascot();
+    initGreeting(visit);   // Roo says hello by name, once per visit
     startDueChecker();
 
     window.addEventListener('fr:task-completed', () => scheduleEvaluation());

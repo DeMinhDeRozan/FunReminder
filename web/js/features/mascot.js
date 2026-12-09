@@ -62,7 +62,8 @@ export function initMascot() {
     // first visit: a hello from the roo (once, after the page settles)
     if (!store.getPreference('onboarded')) {
         store.setPreference('onboarded', true);
-        if (store.getPreference('mascot.celebrations')) setTimeout(() => play('cheer', { moment: 'hello' }), 2200);
+        // the per-visit greeting (greeting.js) already says hello; this cheer is the fallback when it is off
+        if (store.getPreference('mascot.celebrations') && !store.getPreference('mascot.greeting')) setTimeout(() => play('cheer', { moment: 'hello' }), 2200);
     }
 
     // easter egg 1: Konami code

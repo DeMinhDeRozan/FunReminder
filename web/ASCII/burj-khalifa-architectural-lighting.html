@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Dubai after dark — Burj Khalifa</title>
+<title>Dubai live day & night — Burj Khalifa</title>
 <style>
 :root{--dubai-brightness:1.12;--dubai-reading-shade:.035;--dubai-speed:1}
 html{min-height:100%;background:#050505}body{margin:0;min-height:100vh;isolation:isolate;color:#fff;font-family:system-ui,sans-serif}
@@ -43,6 +43,7 @@ const cameraTarget=V();
 const ambient=new THREE.HemisphereLight(0xe2e2e2,0x51483b,.82);scene.add(ambient);
 const moonLight=new THREE.DirectionalLight(0xf0f0f0,.72);moonLight.position.set(-320,450,-200);scene.add(moonLight);
 const warmFill=new THREE.DirectionalLight(0xffc185,.38);warmFill.position.set(150,70,180);scene.add(warmFill);
+const sunLight=new THREE.DirectionalLight(0xffffff,0);scene.add(sunLight);
 
 // All repeated architecture is batched into instanced meshes. Units are metres.
 const cube=new THREE.BoxGeometry(1,1,1), ico=new THREE.IcosahedronGeometry(1,1), cylinder=new THREE.CylinderGeometry(1,1,1,8);
@@ -87,7 +88,9 @@ decal(glowTex,0xffc17a,0,GROUND+.07,65,155,90,.14,true);
 const BASE=GROUND+6.225;
 // Facade lighting is evaluated in linear HDR, independently of scene lights.
 // Use per-face orientation, stable occupied offices and pixel-filtered glazing.
-const facadeUniforms={time:{value:0},twinkle:{value:1},glow:{value:1.25}};
+// Shared day/night values for all architectural shaders (linear RGB).
+const daylight={daylight:{value:0},sunPower:{value:0},sunDir:{value:V(0,1,0)},sunColor:{value:new THREE.Color(0xffffff)},skyFill:{value:new THREE.Color(0x8bbbe5)},horizonColor:{value:new THREE.Color(0x181617)},zenithColor:{value:new THREE.Color(0x020306)}};
+const facadeUniforms={...daylight,time:{value:0},twinkle:{value:1},glow:{value:1.25}};
 const BURJ_LIGHTING={windowDensity:.075,windowGlow:1.05,bandGlow:1.28,glassBrightness:.85,twinkleAmount:.035};
 const CITY_LIGHTING={windowDensity:.19,windowGlow:.56,bandGlow:.25,glassBrightness:.72,twinkleAmount:0};
 const facadeVert=`
@@ -116,6 +119,8 @@ varying vec4 vBounds;
 uniform float time,twinkle,glow,tower,towerBase;
 uniform float windowDensity,windowGlow,bandGlow,glassBrightness,twinkleAmount;
 uniform vec3 tint;
+uniform float daylight,sunPower;
+uniform vec3 sunDir,sunColor,skyFill,horizonColor;
 #include <clipping_planes_pars_fragment>
 // Stable hash: no rapidly changing time-dependent window occupancy.
 float hash(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
@@ -204,11 +209,25 @@ void main(){
   float lobby=exp(-max(h,0.)/13.);
   col+=vec3(.11,.068,.033)*lobby*(.48+.52*facing);
  }
- // Atmospheric extinction, with near-black air instead of an additive grey veil.
+ // Daytime glass reflects the sky, with directional sunlight on the steel.
+ float lit=max(0.,dot(n,sunDir));
+ float glint=pow(max(0.,dot(n,normalize(eye+sunDir))),25.);
+ float reflectSky=.45+.55*pow(1.-facing,2.);
+ vec3 glass=skyFill*(.21+.25*reflectSky)*glassBrightness;
+ glass+=sunColor*sunPower*(.09*lit+.20*glint);
+ glass*=mix(.83,1.08,noise2(vec2(q.x/3.,q.y/4.+vSeed)));
+ vec3 steel=skyFill*.33+sunColor*sunPower*(.12+.51*lit+.24*glint);
+ float metalMask=clamp(mullion*.70+slab*.62+edge*.80+topEdge*.7,0.,1.);
+ vec3 dayCol=mix(glass,steel,metalMask);
+ dayCol+=skyFill*.06*(1.-glassPane);
+ dayCol*=tower>.5?1.12:.83;
+ col=mix(col,dayCol,daylight);
+ // Atmospheric extinction blends toward the actual horizon colour.
  float dist=length(cameraPosition-vWorld);
- float extinction=exp(-pow(dist*(tower>.5?.00022:.00039),1.65));
+ float extinction=exp(-pow(dist*mix(tower>.5?.00022:.00039,tower>.5?.00012:.00028,daylight),1.65));
  float fogFloor=tower>.5?.003:.005;
- col=col*extinction+vec3(fogFloor)*(1.-extinction);
+ vec3 haze=mix(vec3(fogFloor),horizonColor*.76,daylight);
+ col=col*extinction+haze*(1.-extinction);
  gl_FragColor=vec4(max(col,vec3(0.)),1.);
 }`;
 function facadeMaterial(tint,tower,lighting=BURJ_LIGHTING){return new THREE.ShaderMaterial({clipping:true,uniforms:{...facadeUniforms,tint:{value:new THREE.Color(tint)},tower:{value:tower},towerBase:{value:BASE},windowDensity:{value:lighting.windowDensity},windowGlow:{value:lighting.windowGlow},bandGlow:{value:lighting.bandGlow},glassBrightness:{value:lighting.glassBrightness},twinkleAmount:{value:lighting.twinkleAmount}},vertexShader:facadeVert,fragmentShader:facadeFrag});}
@@ -234,15 +253,15 @@ function sparkleEdge(poly,h){let area=0;for(let i=0;i<poly.length;i++){const a=p
 // around the hexagonal central core, preserving the spiral silhouette.
 const towerRib=mat(0x999999,0xdce3eb,.27,.32), spireLight=basic(new THREE.Color(1.15,1.19,1.25));
 // Continuous luminous steel, with a directional highlight on the existing mast.
-const mastMaterial=new THREE.ShaderMaterial({clipping:true,vertexShader:`varying vec3 vN;
+const mastMaterial=new THREE.ShaderMaterial({clipping:true,uniforms:{...daylight},vertexShader:`varying vec3 vN;
 #include <clipping_planes_pars_vertex>
 void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;
 #include <clipping_planes_vertex>
-}`,fragmentShader:`varying vec3 vN;
+}`,fragmentShader:`varying vec3 vN; uniform float daylight,sunPower; uniform vec3 sunDir,sunColor,skyFill;
 #include <clipping_planes_pars_fragment>
 void main(){
 #include <clipping_planes_fragment>
-float key=max(0.,dot(normalize(vN),normalize(vec3(-.83,.09,.56))));gl_FragColor=vec4(vec3(.96,.99,1.04)*(.58+.88*key),1.);}`});
+float key=max(0.,dot(normalize(vN),normalize(vec3(-.83,.09,.56))));vec3 night=vec3(.96,.99,1.04)*(.58+.88*key);vec3 day=skyFill*.34+sunColor*sunPower*(.12+.6*max(0.,dot(normalize(vN),sunDir)));gl_FragColor=vec4(mix(night,day,daylight),1.);}`});
 const mainLevels=[0,25,52,80,108,136,164,192,220,248,276,304,332,360,388,416,444,472,500,528,556,584,609,636,661,684,708,728];
 const wings=[{angle:Math.PI*.15,length:65,width:32},{angle:Math.PI*.15+TAU/3,length:64,width:31},{angle:Math.PI*.15+2*TAU/3,length:66,width:32}];
 for(let i=0;i<mainLevels.length-1;i++){
@@ -296,12 +315,20 @@ const fountainG=new THREE.BufferGeometry();fountainG.setAttribute('position',new
 const fountainM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{time:{value:0},pixelRatio:{value:1}},vertexShader:`attribute float progress;attribute float phase;uniform float time;uniform float pixelRatio;varying float vA;void main(){float p=fract(progress+time*.48);float h=7.+13.*pow(.5+.5*sin(time*.43+phase),2.);vec3 q=position;q.y+=4.*p*(1.-p)*h;q.x+=sin(phase)*p*3.;q.z+=p*3.;gl_Position=projectionMatrix*modelViewMatrix*vec4(q,1.);gl_PointSize=1.65*pixelRatio;vA=sin(p*3.14159)*.55;}`,fragmentShader:`varying float vA;void main(){float a=exp(-dot(gl_PointCoord-.5,gl_PointCoord-.5)*15.)*vA;gl_FragColor=vec4(.84,.84,.84,a);}`});const fountains=new THREE.Points(fountainG,fountainM);fountains.frustumCulled=false;scene.add(fountains);
 // Fairy-light points on setbacks and crown: visible bulbs, no projected rays.
 const sparkCoords=[],sparkPhase=[],sparkSize=[];for(const p of sparklePositions){sparkCoords.push(p.x,p.y,p.z);sparkPhase.push(range(0,TAU));sparkSize.push(range(.7,1.45));}const sparkleGeometry=new THREE.BufferGeometry();sparkleGeometry.setAttribute('position',new THREE.Float32BufferAttribute(sparkCoords,3));sparkleGeometry.setAttribute('phase',new THREE.Float32BufferAttribute(sparkPhase,1));sparkleGeometry.setAttribute('aSize',new THREE.Float32BufferAttribute(sparkSize,1));
-const sparkleMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{time:{value:0},pixelRatio:{value:1}},vertexShader:`attribute float phase;attribute float aSize;uniform float time;uniform float pixelRatio;varying float alpha;void main(){float wave=.5+.5*sin(time*(.8+fract(phase)*1.3)+phase*11.);alpha=.19+.76*pow(wave,4.);vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp((1.6+3.1*alpha)*aSize*pixelRatio,1.,7.5);}`,fragmentShader:`varying float alpha;void main(){vec2 d=gl_PointCoord-.5;float r=dot(d,d);gl_FragColor=vec4(2.8,2.65,2.35,(exp(-r*38.)+.16*exp(-r*9.))*alpha);}`});const sparks=new THREE.Points(sparkleGeometry,sparkleMat);scene.add(sparks);
+const sparkleMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{time:{value:0},pixelRatio:{value:1},visibility:{value:1}},vertexShader:`attribute float phase;attribute float aSize;uniform float time;uniform float pixelRatio;varying float alpha;void main(){float wave=.5+.5*sin(time*(.8+fract(phase)*1.3)+phase*11.);alpha=.19+.76*pow(wave,4.);vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp((1.6+3.1*alpha)*aSize*pixelRatio,1.,7.5);}`,fragmentShader:`varying float alpha;uniform float visibility;void main(){vec2 d=gl_PointCoord-.5;float r=dot(d,d);gl_FragColor=vec4(2.8,2.65,2.35,(exp(-r*38.)+.16*exp(-r*9.))*alpha*visibility);}`});const sparks=new THREE.Points(sparkleGeometry,sparkleMat);scene.add(sparks);
 flush();
 // Near-black night sky with a faint neutral horizon and thin clouds.
-const skyMaterial=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{time:{value:0}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 vDir;uniform float time;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}float fbm(vec2 p){float a=0.,w=.5;for(int i=0;i<5;i++){a+=noise(p)*w;p=p*2.04+17.;w*=.5;}return a;}void main(){vec3 d=normalize(vDir);float y=max(0.,d.y);vec3 col=mix(vec3(.0045,.0043,.0040),vec3(.00008),smoothstep(0.,.15,y));col+=vec3(.002,.0017,.0013)*exp(-y*35.);vec2 uv=vec2(atan(d.z,d.x)*2.5,d.y*20.);float c=smoothstep(.46,.71,fbm(uv+vec2(time*.003,0.)))*smoothstep(.04,.13,y)*(1.-smoothstep(.35,.8,y));col=mix(col,vec3(.0035),c*.24);gl_FragColor=vec4(col,1.);}`});const sky=mesh(new THREE.SphereGeometry(5200,32,20),skyMaterial,0,0,0);sky.renderOrder=-100;
+const skyMaterial=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{...daylight,time:{value:0}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`
+varying vec3 vDir;uniform float time,daylight,sunPower;uniform vec3 sunDir,sunColor,horizonColor,zenithColor;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=0.,w=.5;for(int i=0;i<5;i++){a+=noise(p)*w;p=p*2.04+17.;w*=.5;}return a;}
+void main(){vec3 d=normalize(vDir);float y=max(0.,d.y);float grad=smoothstep(0.,mix(.17,.75,daylight),y);vec3 col=mix(horizonColor,zenithColor,grad);
+float sunDot=max(0.,dot(d,sunDir));float horizonGlow=pow(sunDot,7.)*exp(-y*3.5);col+=sunColor*horizonGlow*daylight*.15;
+float halo=pow(sunDot,160.);float disk=smoothstep(.99982,.99992,sunDot);col+=sunColor*(halo*.23+disk*5.)*sunPower;
+vec2 uv=vec2(atan(d.z,d.x)*2.5,d.y*20.);float c=smoothstep(.51,.77,fbm(uv+vec2(time*.003,0.)))*smoothstep(.025,.13,y)*(1.-smoothstep(.35,.8,y));vec3 cloud=mix(vec3(.0035),mix(horizonColor,vec3(.72,.78,.83),.43),daylight);col=mix(col,cloud,c*mix(.20,.60,daylight));gl_FragColor=vec4(col,1.);}`});const sky=mesh(new THREE.SphereGeometry(5200,32,20),skyMaterial,0,0,0);sky.renderOrder=-100;
 const starCoords=[],starBright=[],starSize=[],starPhase=[];for(let i=0;i<2600;i++){const az=range(0,TAU),y=range(.025,1),r=Math.sqrt(1-y*y),v=V(Math.cos(az)*r,y,Math.sin(az)*r).multiplyScalar(4900);starCoords.push(v.x,v.y,v.z);starBright.push(range(.1,.85)*smoothHorizon(y));starSize.push(range(.7,1.8));starPhase.push(range(0,TAU));}function smoothHorizon(y){return clamp((y-.035)/.22,0,1);}
-const starGeom=new THREE.BufferGeometry();starGeom.setAttribute('position',new THREE.Float32BufferAttribute(starCoords,3));starGeom.setAttribute('brightness',new THREE.Float32BufferAttribute(starBright,1));starGeom.setAttribute('aSize',new THREE.Float32BufferAttribute(starSize,1));starGeom.setAttribute('phase',new THREE.Float32BufferAttribute(starPhase,1));const starMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{time:{value:0},pixelRatio:{value:1}},vertexShader:`attribute float brightness;attribute float aSize;attribute float phase;uniform float time;uniform float pixelRatio;varying float b;void main(){b=brightness*(.84+.16*sin(time*.65+phase));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=aSize*pixelRatio;}`,fragmentShader:`varying float b;void main(){float a=exp(-length(gl_PointCoord-.5)*5.)*b;gl_FragColor=vec4(.88,.88,.88,a);}`});const stars=new THREE.Points(starGeom,starMat);stars.renderOrder=-90;scene.add(stars);
+const starGeom=new THREE.BufferGeometry();starGeom.setAttribute('position',new THREE.Float32BufferAttribute(starCoords,3));starGeom.setAttribute('brightness',new THREE.Float32BufferAttribute(starBright,1));starGeom.setAttribute('aSize',new THREE.Float32BufferAttribute(starSize,1));starGeom.setAttribute('phase',new THREE.Float32BufferAttribute(starPhase,1));const starMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,uniforms:{time:{value:0},pixelRatio:{value:1},visibility:{value:1}},vertexShader:`attribute float brightness;attribute float aSize;attribute float phase;uniform float time;uniform float pixelRatio;varying float b;void main(){b=brightness*(.84+.16*sin(time*.65+phase));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=aSize*pixelRatio;}`,fragmentShader:`varying float b;uniform float visibility;void main(){float a=exp(-length(gl_PointCoord-.5)*5.)*b*visibility;gl_FragColor=vec4(.88,.88,.88,a);}`});const stars=new THREE.Points(starGeom,starMat);stars.renderOrder=-90;scene.add(stars);
 const moonTexture=canvasTexture((c,s)=>{const r=s*.34;let g=c.createRadialGradient(s/2,s/2,r*.8,s/2,s/2,s/2);g.addColorStop(0,'rgba(190,210,235,.20)');g.addColorStop(1,'rgba(190,210,235,0)');c.fillStyle=g;c.fillRect(0,0,s,s);c.save();c.beginPath();c.arc(s/2,s/2,r,0,TAU);c.clip();g=c.createRadialGradient(s*.42,s*.4,1,s/2,s/2,r);g.addColorStop(0,'#e2e7ea');g.addColorStop(1,'#8495a7');c.fillStyle=g;c.fillRect(0,0,s,s);for(let i=0;i<65;i++){c.fillStyle='rgba(70,82,97,.12)';c.beginPath();c.ellipse(range(s*.15,s*.85),range(s*.15,s*.85),range(2,13),range(2,9),rand()*TAU,0,TAU);c.fill();}c.restore();},256);const moon=new THREE.Sprite(new THREE.SpriteMaterial({map:moonTexture,color:0xfff2de,transparent:true,depthWrite:false,fog:false,opacity:.98}));moon.renderOrder=-80;scene.add(moon);
 // Place the moon in the upper-left sky on every aspect ratio, retaining real 3D
 // projection and reflection. Its diameter is limited by the narrower dimension.
@@ -321,7 +348,9 @@ function frameMoon(){
 // Actual planar reflection render target, sampled with world-space wave normals.
 const targetOptions={type:renderer.extensions.has('EXT_color_buffer_float')?THREE.HalfFloatType:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true};
 const reflection=new THREE.WebGLRenderTarget(1,1,targetOptions),reflectionMatrix=new THREE.Matrix4();
-const waterMat=new THREE.ShaderMaterial({uniforms:{reflectionTex:{value:reflection.texture},reflectionMatrix:{value:reflectionMatrix},time:{value:0},waterColor:{value:new THREE.Color(0x292826)}},vertexShader:`uniform mat4 reflectionMatrix;varying vec3 vWorld;varying vec4 vReflect;void main(){vec4 p=modelMatrix*vec4(position,1.);vWorld=p.xyz;vReflect=reflectionMatrix*p;gl_Position=projectionMatrix*viewMatrix*p;}`,fragmentShader:`uniform sampler2D reflectionTex;uniform float time;uniform vec3 waterColor;varying vec3 vWorld;varying vec4 vReflect;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}void main(){vec2 p=vWorld.xz;float a=sin(p.x*.13+p.y*.48+time*1.2);float b=sin(p.x*.34-p.y*.92-time*1.5);float c=sin(p.x*.71+p.y*1.58+time*1.9);float d=sin(p.x*.18+p.y*2.8-time*2.1);vec2 wave=vec2(a*.55+b*.25+c*.17,d*.5+b*.3);vec2 uv=vReflect.xy/vReflect.w*.5+.5;vec3 eye=normalize(cameraPosition-vWorld);float grazing=1.-abs(eye.y);float dist=length(cameraPosition-vWorld);float amp=mix(.009,.003,clamp(dist/800.,0.,1.));uv+=wave*vec2(amp,amp*.32);uv=clamp(uv,vec2(.001),vec2(.999));vec3 ref=texture2D(reflectionTex,uv).rgb*.57+texture2D(reflectionTex,uv+vec2(.0017,0.)).rgb*.23+texture2D(reflectionTex,uv-vec2(.0017,0.)).rgb*.20;float fresnel=.26+.64*pow(grazing,3.);vec3 col=mix(waterColor*.65,ref,fresnel);float crest=pow(max(0.,sin(p.y*2.1+p.x*.17+time*1.5)+.25*b),5.)*.006;col+=vec3(.54)*crest;gl_FragColor=vec4(col,1.);}`});
+const waterMat=new THREE.ShaderMaterial({uniforms:{...daylight,reflectionTex:{value:reflection.texture},reflectionMatrix:{value:reflectionMatrix},time:{value:0},waterColor:{value:new THREE.Color(0x292826)}},vertexShader:`uniform mat4 reflectionMatrix;varying vec3 vWorld;varying vec4 vReflect;void main(){vec4 p=modelMatrix*vec4(position,1.);vWorld=p.xyz;vReflect=reflectionMatrix*p;gl_Position=projectionMatrix*viewMatrix*p;}`,fragmentShader:`uniform sampler2D reflectionTex;uniform float time;uniform vec3 waterColor,sunDir,sunColor;uniform float daylight,sunPower;varying vec3 vWorld;varying vec4 vReflect;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}void main(){vec2 p=vWorld.xz;float a=sin(p.x*.13+p.y*.48+time*1.2);float b=sin(p.x*.34-p.y*.92-time*1.5);float c=sin(p.x*.71+p.y*1.58+time*1.9);float d=sin(p.x*.18+p.y*2.8-time*2.1);vec2 wave=vec2(a*.55+b*.25+c*.17,d*.5+b*.3);vec2 uv=vReflect.xy/vReflect.w*.5+.5;vec3 eye=normalize(cameraPosition-vWorld);float grazing=1.-abs(eye.y);float dist=length(cameraPosition-vWorld);float amp=mix(.009,.003,clamp(dist/800.,0.,1.));uv+=wave*vec2(amp,amp*.32);uv=clamp(uv,vec2(.001),vec2(.999));vec3 ref=texture2D(reflectionTex,uv).rgb*.57+texture2D(reflectionTex,uv+vec2(.0017,0.)).rgb*.23+texture2D(reflectionTex,uv-vec2(.0017,0.)).rgb*.20;float fresnel=.26+.64*pow(grazing,3.);vec3 col=mix(waterColor*.65,ref,fresnel);float crest=pow(max(0.,sin(p.y*2.1+p.x*.17+time*1.5)+.25*b),5.)*.006;col+=vec3(.54)*crest;
+vec3 normal=normalize(vec3(wave.x*.10,1.,wave.y*.13));float sunSpec=pow(max(0.,dot(normal,normalize(eye+sunDir))),75.);col+=sunColor*sunSpec*sunPower*.65*daylight;
+gl_FragColor=vec4(col,1.);}`});
 const water=mesh(new THREE.PlaneGeometry(6000,3400),waterMat,0,WATER,BANK+1700);water.rotation.x=-Math.PI/2;
 const reflectClip=new THREE.Plane(V(0,1,0),-.015);
 function renderReflection(){water.visible=false;mirrorCamera.position.copy(camera.position);mirrorCamera.position.y=-camera.position.y;mirrorCamera.up.set(0,-1,0);const t=cameraTarget.clone();t.y=-t.y;mirrorCamera.lookAt(t);mirrorCamera.projectionMatrix.copy(camera.projectionMatrix);mirrorCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);mirrorCamera.updateMatrixWorld(true);reflectionMatrix.multiplyMatrices(mirrorCamera.projectionMatrix,mirrorCamera.matrixWorldInverse);renderer.clippingPlanes=[reflectClip];renderer.setRenderTarget(reflection);renderer.clear();renderer.render(scene,mirrorCamera);renderer.clippingPlanes=[];water.visible=true;}
@@ -338,20 +367,80 @@ const quad=new THREE.Mesh(full,extract);quad.frustumCulled=false;screenScene.add
 function renderPass(material,target){quad.material=material;renderer.setRenderTarget(target);renderer.render(screenScene,screenCamera);}
 function render(){renderReflection();renderer.setRenderTarget(sceneTarget);renderer.render(scene,camera);renderPass(extract,bloomA);blur.uniforms.source.value=bloomA.texture;blur.uniforms.stepUV.value.set(1.8/bloomA.width,0);renderPass(blur,bloomB);blur.uniforms.source.value=bloomB.texture;blur.uniforms.stepUV.value.set(0,1.8/bloomA.height);renderPass(blur,bloomA);blur.uniforms.source.value=bloomA.texture;blur.uniforms.stepUV.value.set(4.2/bloomA.width,0);renderPass(blur,bloomB);blur.uniforms.source.value=bloomB.texture;blur.uniforms.stepUV.value.set(0,4.2/bloomA.height);renderPass(blur,bloomWide);renderPass(finalPass,null);}
 
+// --- Dubai local time lighting: fixed artistic schedule, no API or DST dependency. ---
+const dubaiClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dubai',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function dubaiHour(date=new Date()){const p=Object.fromEntries(dubaiClock.formatToParts(date).map(x=>[x.type,x.value]));return (+p.hour%24)+(+p.minute)/60+(+p.second)/3600+date.getMilliseconds()/3600000;}
+// hour, daylight mix, solar intensity, ambient, practical lights, stars, bloom, exposure,
+// horizon, zenith, sunlight, fill, water, sun azimuth (degrees), elevation (degrees).
+const lightingKeys=[
+ [0,0,0,.18,1,1,.25,1.02,0x0d0c0e,0x010102,0xffe0bd,0x78839c,0x24252a,0,-30],
+ [4.5,0,0,.18,.93,1,.25,1.02,0x0d0c0e,0x010102,0xffe0bd,0x78839c,0x24252a,30,-15],
+ [5.3,.10,0,.31,.85,.55,.22,1.04,0x92717d,0x273653,0xffae82,0x8b9cc3,0x444b68,60,-7],
+ [6,.47,.26,.67,.42,.04,.14,1.10,0xe9ac87,0x779dcb,0xffc194,0xa4bbdf,0x708e9f,75,3],
+ [7,.82,.80,.91,.08,0,.08,1.06,0xffd9b1,0x6aace7,0xffdbad,0xa3c8ed,0x4798ad,65,15],
+ [9,1,1.55,1.10,0,0,.045,1.02,0xe0edf3,0x4899df,0xfff2db,0xb3d8f5,0x4797ae,42,36],
+ [13,1,2.55,1.23,0,0,.035,1.07,0xe6eef0,0x438cd3,0xfff5e6,0xc1ddf5,0x489eb7,-10,65],
+ [15,1,1.65,1.05,0,0,.045,1.02,0xe7edf0,0x629fda,0xffedd2,0xb4d2eb,0x539ab0,-45,37],
+ [17,.74,.64,.72,.22,0,.10,1.04,0xf5b178,0x688ebf,0xffba7d,0x9cb2d7,0x6b8397,-75,10],
+ [18,.29,.07,.43,.72,.18,.20,1.09,0xb57677,0x34466f,0xff956a,0x8294c2,0x46516f,-90,-3],
+ [19,.035,0,.25,.98,.78,.27,1.12,0x302a3a,0x101422,0xffb391,0x7787ab,0x292a35,-105,-12],
+ [21,0,0,.23,1,1,.30,1.10,0x111012,0x010103,0xffe0bd,0x78839c,0x292826,-120,-25],
+ [23,0,0,.13,1,1,.25,.98,0x09090b,0x000001,0xffe0bd,0x77829c,0x202126,-15,-35],
+ [24,0,0,.18,1,1,.25,1.02,0x0d0c0e,0x010102,0xffe0bd,0x78839c,0x24252a,0,-30]
+];
+const nightState={practical:1,stars:1,hour:0};
+let previewHour=null,lastLighting=-Infinity;
+const lightingOverrides={bloom:null,exposure:null};
+const standardMats=new Map(),basicMats=new Map(),additiveMats=new Map(),practicalLights=[];
+const basicDayColors=new Map([[rimLight,0x9aa7b1],[spireLight,0xb4b9bd],[lobbyLight,0x788b99],[lantern,0xb7b0a3],[head,0xb4bbc0],[tail,0x81292a],[redBeacon,0xa22c22],...cityCrownLights.map(m=>[m,0x89949d])]);
+scene.traverse(o=>{if(o.isPointLight)practicalLights.push([o,o.intensity]);for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m)continue;if(m.isMeshStandardMaterial&&!standardMats.has(m))standardMats.set(m,m.emissiveIntensity);if(basicDayColors.has(m)&&!basicMats.has(m))basicMats.set(m,{night:m.color.clone(),day:new THREE.Color(basicDayColors.get(m))});if(m.blending===THREE.AdditiveBlending&&typeof m.opacity==='number'&&(m.isSpriteMaterial||m.isMeshBasicMaterial)&&!additiveMats.has(m))additiveMats.set(m,m.opacity);}});
+function applyDubaiLighting(force=false){
+ const now=Date.now();if(!force&&now-lastLighting<1000)return false;lastLighting=now;
+ const h=previewHour===null?dubaiHour(new Date(now)):previewHour;
+ let i=0;while(i<lightingKeys.length-2&&h>=lightingKeys[i+1][0])i++;
+ const a=lightingKeys[i],b=lightingKeys[i+1];const f=clamp((h-a[0])/(b[0]-a[0]),0,1);const t=f*f*(3-2*f);
+ const n=k=>mix(a[k],b[k],t), color=k=>new THREE.Color(a[k]).lerp(new THREE.Color(b[k]),t);
+ const day=n(1),solar=n(2),practical=n(4),star=n(5);
+ const az=THREE.MathUtils.degToRad(n(13)),el=THREE.MathUtils.degToRad(n(14));
+ daylight.daylight.value=day;daylight.sunPower.value=solar;
+ daylight.sunDir.value.set(Math.sin(az)*Math.cos(el),Math.sin(el),Math.cos(az)*Math.cos(el)).normalize();
+ daylight.sunColor.value.copy(color(10));daylight.skyFill.value.copy(color(11));daylight.horizonColor.value.copy(color(8));daylight.zenithColor.value.copy(color(9));
+ ambient.color.copy(new THREE.Color(0xe2e2e2)).lerp(daylight.skyFill.value,day);ambient.groundColor.copy(new THREE.Color(0x51483b)).lerp(new THREE.Color(0xb6a78d),day);ambient.intensity=n(3);
+ sunLight.color.copy(daylight.sunColor.value);sunLight.intensity=solar;sunLight.position.copy(daylight.sunDir.value).multiplyScalar(850);
+ moonLight.intensity=.38*(1-day);warmFill.intensity=.25*practical;
+ scene.fog.color.copy(daylight.horizonColor.value);scene.fog.density=mix(.00043,.00028,day);
+ waterMat.uniforms.waterColor.value.copy(color(12));
+ for(const [m,base] of standardMats)m.emissiveIntensity=base*practical;
+ for(const [m,base] of basicMats)m.color.copy(base.night).multiplyScalar(practical).lerp(base.day,day);
+ for(const [m,base] of additiveMats)m.opacity=base*practical;
+ for(const [l,base] of practicalLights)l.intensity=base*practical;
+ starMat.uniforms.visibility.value=star;stars.visible=star>.001;moon.visible=star>.001;moon.material.opacity=.98*star;
+ sparkleMat.uniforms.visibility.value=practical;sparks.visible=SETTINGS.sparkle&&SETTINGS.edgeSparkles&&practical>.01;
+ finalPass.uniforms.strength.value=lightingOverrides.bloom??n(6);finalPass.uniforms.exposure.value=lightingOverrides.exposure??n(7);
+ nightState.practical=practical;nightState.stars=star;nightState.hour=h;
+ return true;
+}
+// Manual preview is optional: ?dubaiTime=06:00, ?dubaiTime=13:00, etc.
+function parseDubaiPreview(v){if(typeof v==='number'&&Number.isFinite(v))return ((v%24)+24)%24;if(typeof v!=='string'||!/^\d{1,2}(?::[0-5]\d)?$/.test(v.trim()))return null;const [h,m='0']=v.trim().split(':');return +h<24?+h+(+m)/60:null;}
+previewHour=parseDubaiPreview(new URLSearchParams(location.search).get('dubaiTime'));
+
 // Adaptive perspective: keep all tier vertices, podium and antenna inside the frame.
 const ndc=V();function bounds(){let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;for(const p of framingPoints){ndc.copy(p).project(camera);minX=Math.min(minX,ndc.x);maxX=Math.max(maxX,ndc.x);minY=Math.min(minY,ndc.y);maxY=Math.max(maxY,ndc.y);}return {minX,maxX,minY,maxY};}
 function frame(aspect){const portrait=aspect<.85;camera.aspect=aspect;camera.position.set(portrait?100:145,portrait?48:55,1500);cameraTarget.set(portrait?0:-Math.min(112,(aspect-.85)*65),GROUND+345,0);camera.fov=36;camera.lookAt(cameraTarget);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);for(let i=0;i<42;i++){const b=bounds();if(b.minX>=-.86&&b.maxX<=.86&&b.minY>=-.70&&b.maxY<=.87)return b;camera.fov+=1.5;camera.updateProjectionMatrix();}return bounds();}
-let size={width:1,height:1};function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);size={width:w,height:h};const dpr=Math.min(window.devicePixelRatio||1,SETTINGS.pixelRatio,Math.sqrt(2600000/(w*h)));renderer.setPixelRatio(dpr);renderer.setSize(w,h,false);frame(w/h);frameMoon();const rw=Math.max(1,Math.round(w*dpr)),rh=Math.max(1,Math.round(h*dpr));sceneTarget.setSize(rw,rh);reflection.setSize(Math.max(1,Math.round(rw*SETTINGS.reflectionScale)),Math.max(1,Math.round(rh*SETTINGS.reflectionScale)));for(const t of [bloomA,bloomB])t.setSize(Math.max(1,Math.round(rw*.38)),Math.max(1,Math.round(rh*.38)));bloomWide.setSize(Math.max(1,Math.round(rw*.20)),Math.max(1,Math.round(rh*.20)));sparkleMat.uniforms.pixelRatio.value=dpr;starMat.uniforms.pixelRatio.value=dpr;fountainM.uniforms.pixelRatio.value=dpr;render();}
+let size={width:1,height:1};function resize(){applyDubaiLighting(true);const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);size={width:w,height:h};const dpr=Math.min(window.devicePixelRatio||1,SETTINGS.pixelRatio,Math.sqrt(2600000/(w*h)));renderer.setPixelRatio(dpr);renderer.setSize(w,h,false);frame(w/h);frameMoon();const rw=Math.max(1,Math.round(w*dpr)),rh=Math.max(1,Math.round(h*dpr));sceneTarget.setSize(rw,rh);reflection.setSize(Math.max(1,Math.round(rw*SETTINGS.reflectionScale)),Math.max(1,Math.round(rh*SETTINGS.reflectionScale)));for(const t of [bloomA,bloomB])t.setSize(Math.max(1,Math.round(rw*.38)),Math.max(1,Math.round(rh*.38)));bloomWide.setSize(Math.max(1,Math.round(rw*.20)),Math.max(1,Math.round(rh*.20)));sparkleMat.uniforms.pixelRatio.value=dpr;starMat.uniforms.pixelRatio.value=dpr;fountainM.uniforms.pixelRatio.value=dpr;render();}
 let elapsed=0,previous=0,raf=0,paused=false,lastFrame=0;let cssSpeed=1;
-function animateState(t){skyMaterial.uniforms.time.value=t;starMat.uniforms.time.value=t;waterMat.uniforms.time.value=t;sparkleMat.uniforms.time.value=t;facadeUniforms.time.value=t;facadeUniforms.twinkle.value=SETTINGS.sparkle?1:0;sparks.visible=SETTINGS.sparkle&&SETTINGS.edgeSparkles;fountainM.uniforms.time.value=t;fountains.visible=SETTINGS.fountains;for(const c of cars){const z=((c.z+c.dir*c.speed*t+10000)%640+640)%640-430;c.g.position.set(c.x,GROUND+.055,z);}for(const p of people){p.g.position.set(p.x+Math.sin(t*.21+p.phase)*2.2,GROUND+.05,p.z+Math.cos(t*.19+p.phase)*1.5);}}
+function animateState(t){applyDubaiLighting();skyMaterial.uniforms.time.value=t;starMat.uniforms.time.value=t;waterMat.uniforms.time.value=t;sparkleMat.uniforms.time.value=t;facadeUniforms.time.value=t;facadeUniforms.twinkle.value=SETTINGS.sparkle?1:0;sparks.visible=SETTINGS.sparkle&&SETTINGS.edgeSparkles&&nightState.practical>.01;fountainM.uniforms.time.value=t;fountains.visible=SETTINGS.fountains;for(const c of cars){const z=((c.z+c.dir*c.speed*t+10000)%640+640)%640-430;c.g.position.set(c.x,GROUND+.055,z);}for(const p of people){p.g.position.set(p.x+Math.sin(t*.21+p.phase)*2.2,GROUND+.05,p.z+Math.cos(t*.19+p.phase)*1.5);}}
 function tick(now){raf=0;if(paused||document.hidden||reduceMotion.matches)return;raf=requestAnimationFrame(tick);if(!previous)previous=now;if(now-lastFrame<1000/SETTINGS.fps-1)return;const dt=Math.min(.1,(now-previous)/1000);previous=now;lastFrame=now;elapsed+=dt*SETTINGS.speed*cssSpeed;animateState(elapsed);render();}
 function stop(){if(raf)cancelAnimationFrame(raf);raf=0;previous=0;lastFrame=0;}
 function start(){if(!raf&&!paused&&!document.hidden&&!reduceMotion.matches)raf=requestAnimationFrame(tick);}
 function updateMotion(){stop();if(reduceMotion.matches){animateState(elapsed);render();}else start();}
 let resizePending=0;window.addEventListener('resize',()=>{cancelAnimationFrame(resizePending);resizePending=requestAnimationFrame(()=>{resizePending=0;if(!document.hidden)resize();});},{passive:true});document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else {resize();start();}});reduceMotion.addEventListener('change',updateMotion);
 // Public integration controls; everything remains behind website content.
-window.DubaiNight={setBrightness(v){document.documentElement.style.setProperty('--dubai-brightness',clamp(Number(v)||0,0,2));},setReadingShade(v){document.documentElement.style.setProperty('--dubai-reading-shade',clamp(Number(v)||0,0,.9));},setSpeed(v){SETTINGS.speed=clamp(Number(v)||0,0,4);},setBloom(v){finalPass.uniforms.strength.value=clamp(Number(v)||0,0,2);render();},setExposure(v){finalPass.uniforms.exposure.value=clamp(Number(v)||0,0,3);render();},setWindowGlow(v){facadeUniforms.glow.value=clamp(Number(v)||0,0,3);render();},setCityWindowDensity(v){for(const m of cityFacades)m.uniforms.windowDensity.value=clamp(Number(v)||0,0,1);render();},setCityWindowGlow(v){for(const m of cityFacades)m.uniforms.windowGlow.value=clamp(Number(v)||0,0,3);render();},setTowerWindowDensity(v){towerFacade.uniforms.windowDensity.value=clamp(Number(v)||0,0,1);render();},setTowerWindowGlow(v){towerFacade.uniforms.windowGlow.value=clamp(Number(v)||0,0,3);render();},setTowerBandGlow(v){towerFacade.uniforms.bandGlow.value=clamp(Number(v)||0,0,3);render();},setSparkle(v){SETTINGS.sparkle=!!v;animateState(elapsed);render();},setFountains(v){SETTINGS.fountains=!!v;animateState(elapsed);render();},pause(){paused=true;stop();},resume(){paused=false;start();},inspect(){return {viewport:size,groundY:GROUND,podiumTop:BASE,towerBase:BASE,towerHeight:828,tipY:GROUND+828,lakeStartsZ:BANK,towerNDC:bounds(),fov:camera.fov,facadeSparkles:sparkCoords.length/3,skylineBuildings:buildings.length};}};
+window.DubaiNight={setTime(v){const parsed=parseDubaiPreview(v);if(parsed===null)throw new Error('Use an hour from 0 to 23.99 or HH:mm');previewHour=parsed;applyDubaiLighting(true);render();},useLiveTime(){previewHour=null;applyDubaiLighting(true);render();},getDubaiTime(){return {timeZone:'Asia/Dubai',hour:dubaiHour(),sceneHour:nightState.hour,mode:previewHour===null?'live':'preview'};},resetLightingOverrides(){lightingOverrides.bloom=null;lightingOverrides.exposure=null;applyDubaiLighting(true);render();},setBrightness(v){document.documentElement.style.setProperty('--dubai-brightness',clamp(Number(v)||0,0,2));},setReadingShade(v){document.documentElement.style.setProperty('--dubai-reading-shade',clamp(Number(v)||0,0,.9));},setSpeed(v){SETTINGS.speed=clamp(Number(v)||0,0,4);},setBloom(v){lightingOverrides.bloom=clamp(Number(v)||0,0,2);applyDubaiLighting(true);render();},setExposure(v){lightingOverrides.exposure=clamp(Number(v)||0,0,3);applyDubaiLighting(true);render();},setWindowGlow(v){facadeUniforms.glow.value=clamp(Number(v)||0,0,3);render();},setCityWindowDensity(v){for(const m of cityFacades)m.uniforms.windowDensity.value=clamp(Number(v)||0,0,1);render();},setCityWindowGlow(v){for(const m of cityFacades)m.uniforms.windowGlow.value=clamp(Number(v)||0,0,3);render();},setTowerWindowDensity(v){towerFacade.uniforms.windowDensity.value=clamp(Number(v)||0,0,1);render();},setTowerWindowGlow(v){towerFacade.uniforms.windowGlow.value=clamp(Number(v)||0,0,3);render();},setTowerBandGlow(v){towerFacade.uniforms.bandGlow.value=clamp(Number(v)||0,0,3);render();},setSparkle(v){SETTINGS.sparkle=!!v;animateState(elapsed);render();},setFountains(v){SETTINGS.fountains=!!v;animateState(elapsed);render();},pause(){paused=true;stop();},resume(){paused=false;start();},inspect(){return {viewport:size,groundY:GROUND,podiumTop:BASE,towerBase:BASE,towerHeight:828,tipY:GROUND+828,lakeStartsZ:BANK,towerNDC:bounds(),fov:camera.fov,facadeSparkles:sparkCoords.length/3,skylineBuildings:buildings.length};}};
 {const raw=getComputedStyle(document.documentElement).getPropertyValue('--dubai-speed').trim();const n=Number(raw);cssSpeed=raw&&Number.isFinite(n)?Math.max(0,n):1;}animateState(0);resize();start();
+window.DubaiDayNight=window.DubaiNight;
+// Keep real-time lighting current even with reduced motion or paused animation.
+setInterval(()=>{if(!document.hidden&&(paused||reduceMotion.matches)&&previewHour===null){applyDubaiLighting(true);render();}},15000);
 </script>
 </body>
 </html>
