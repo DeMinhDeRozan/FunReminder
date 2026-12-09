@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Is Roo awake? FunReminder status</title>
+<meta name="claude:search" content="A black, security-report-style status page for a reminder app. It shows whether the service is up, a 30-day uptime ring, how late alarms ring, a table of the serverless functions and the monthly cloud bill. Reads like a SOC dashboard or pentest report: numbered sections, hairline tables, monospace figures.">
 <meta name="description" content="Is FunReminder working right now? Uptime, how fast alarms ring and the real AWS bill, checked every hour.">
-<meta name="theme-color" content="#0E2226">
+<meta name="theme-color" content="#0B0B0B" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Is Roo awake?">
 <meta property="og:description" content="Uptime, alarm timing and the real AWS bill for FunReminder, checked every hour.">
@@ -17,246 +19,440 @@
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
 <style>
-/* "Nocturnal Horology": the page is a bedside alarm clock at night, in the app's own colours.
-   One bold thing (the month dial), everything else quiet. See design/nocturnal-horology.md */
+/* A security-report page: black paper, hairlines, mono for anything you could grep.
+   Colour is only ever state (ok / degraded / failed) and always comes with a word or a symbol. */
 :root{
-  --night:#0E2226; --lamp:#EEE7D2; --lamp-2:#D9D2BE; --dust:#9DB0AB;
-  --brass:#D9A441; --euc:#58B884; --wattle:#E8C04E; --ember:#EE5A49; --quiet:#2C4A50;
-  --hair:rgba(238,231,210,.12);
-  --display:'Big Shoulders Display','Arial Narrow',sans-serif;
-  --text:'Be Vietnam Pro',system-ui,sans-serif;
+  --bg:#0B0B0B; --fg:#E8E8E8; --fg-2:#C4C4C4; --mute:#8A8A8A;
+  --line:#222; --line-2:#333; --dim:#4A4A4A;
+  --ok:#3FB950; --warn:#D29922; --bad:#F85149; --none:#3A3A3A; --hover:#141414;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  color-scheme:dark;
 }
+@media (prefers-color-scheme:light){
+  :root:not([data-theme=dark]){--bg:#FFFFFF; --fg:#111111; --fg-2:#333333; --mute:#5F5F5F; --line:#E3E3E3; --line-2:#CFCFCF; --dim:#B5B5B5;
+        --ok:#1A7F37; --warn:#9A6700; --bad:#CF222E; --none:#D0D0D0; --hover:#F5F5F5; color-scheme:light}
+}
+:root[data-theme=light]{--bg:#FFFFFF; --fg:#111111; --fg-2:#333333; --mute:#5F5F5F; --line:#E3E3E3; --line-2:#CFCFCF; --dim:#B5B5B5;
+        --ok:#1A7F37; --warn:#9A6700; --bad:#CF222E; --none:#D0D0D0; --hover:#F5F5F5; color-scheme:light}
 *,*::before,*::after{box-sizing:border-box}
-html{color-scheme:dark;-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--night);color:var(--lamp);font:400 17px/1.62 var(--text);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
-body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:-1;
-  background:radial-gradient(900px 620px at 18% 22%,rgba(64,112,112,.22),transparent 70%)}   /* the lamp */
-a{color:var(--lamp);text-decoration-color:var(--brass);text-decoration-thickness:1.5px;text-underline-offset:.2em}
-a:hover{color:#fff}
-:focus-visible{outline:2px solid var(--brass);outline-offset:3px;border-radius:2px}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:56px}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 15px/1.6 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+a{color:var(--fg);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:.22em;text-decoration-thickness:1px}
+:focus-visible{outline:1px solid var(--fg);outline-offset:2px}
 p{margin:0 0 1em}
-.wrap{max-width:1120px;margin:0 auto;padding:0 32px}
+.wrap{max-width:960px;margin:0 auto;padding:0 24px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-40px;padding:6px 10px;background:var(--bg);border:1px solid var(--fg);font:12px var(--mono);z-index:60}
+.skip:focus{top:8px}
+.mono,code{font-family:var(--mono)}
 
-/* header: a quiet strip, plain links */
-.top{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px 0}
-.brand{display:flex;align-items:center;gap:12px;text-decoration:none;font:700 22px/1 var(--display);letter-spacing:.01em}
-.brand img{width:34px;height:34px;border-radius:50%;object-fit:cover}
-.top nav{display:flex;gap:26px;font-size:15px}
-.top nav a{text-decoration:none;color:var(--lamp-2)}
-.top nav a:hover{color:var(--lamp);text-decoration:underline;text-decoration-color:var(--brass)}
+/* header bar + metadata strip */
+.top{border-bottom:1px solid var(--line)}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;height:56px}
+.brand{display:flex;align-items:center;gap:10px;font:500 13.5px/1 var(--mono)}
+.brand img{width:22px;height:22px;border-radius:50%;object-fit:cover;filter:grayscale(1) contrast(1.05)}
+.brand .slash{color:var(--mute)}
+.topbar nav{display:flex;gap:22px;font:400 13px/1 var(--mono)}
+.topbar nav a{color:var(--mute)}
+.topbar nav a:hover{color:var(--fg)}
+.metawrap{border-top:1px solid var(--line);background:var(--bg);z-index:20}
+@media (min-width:761px){.metawrap{position:sticky;top:0;border-bottom:1px solid var(--line);margin-bottom:-1px}}
+.toc{margin-left:auto;display:flex;gap:2px;font:500 11.5px/1 var(--mono)}
+.toc a{color:var(--mute);padding:4px 6px;letter-spacing:.06em}
+.toc a .nm{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.toc a.on{color:var(--fg);outline:1px solid var(--line-2)}
+.toc a:hover{text-decoration:none;color:var(--fg)}
+.metastrip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding-top:10px;padding-bottom:10px;font:400 12px/1.5 var(--mono);color:var(--mute)}
+#updated{margin:0}
+#updated b{font-weight:500;color:var(--fg)}
+#updated span+span::before{content:'|';margin:0 .8em;color:var(--dim)}
+.sample{font:600 12px var(--mono);color:var(--warn);letter-spacing:.04em}
+.sample[hidden]{display:none}
 
-/* hero: the dial and its answer */
-.hero{display:grid;grid-template-columns:minmax(0,470px) minmax(0,1fr);gap:56px;align-items:center;padding:28px 0 64px}
-.dial-box{margin:0}
+/* sections, numbered like a report */
+.sec{border-top:1px solid var(--line);padding:40px 0 48px}
+.sec.first{border-top:0;padding-top:36px}
+.sid{margin:0 0 14px;font:500 11.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.sid b{font-weight:600;color:var(--fg);margin-right:.9em}
+h1{font:600 clamp(42px,7.2vw,76px)/1 var(--sans);letter-spacing:-.025em;margin:16px 0 18px}
+h2{font:500 22px/1.25 var(--sans);letter-spacing:-.01em;margin:0 0 18px}
+h3{margin:40px 0 14px;font:500 11.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.sub{color:var(--fg-2);max-width:66ch}
+.lede{font-size:17px;line-height:1.55;color:var(--fg-2);max-width:62ch;margin-bottom:24px}
+
+/* status badge: colour + word, never colour alone */
+.statusline{margin:0;font:600 12.5px/1 var(--mono);letter-spacing:.08em}
+.badge{color:var(--mute)}
+.badge.operational{color:var(--ok)}
+.badge.degraded{color:var(--warn)}
+.badge.operational::before,.badge.degraded::before{content:'';display:inline-block;width:7px;height:7px;margin-right:9px;vertical-align:1px;background:currentColor}
+.badge.operational::before{animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.2}}
+
+/* summary cells: a row of hairline boxes */
+.cells{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin:0;background:var(--line);border:1px solid var(--line)}
+.cells>div{background:var(--bg);padding:14px 16px 16px;min-width:0}
+.cells dt{font:500 10.5px/1.35 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.cells dd{margin:0}
+.cells dd.v{font:500 clamp(22px,3.2vw,30px)/1.15 var(--mono);letter-spacing:-.02em;margin-top:10px;color:var(--fg);overflow-wrap:anywhere}
+.cells dd.v.flag{color:var(--warn)}
+.cells dd.v.flag::before{content:'▲ ';font-size:.55em;vertical-align:.25em}
+.cells dd.note{font-size:12.5px;line-height:1.45;color:var(--mute);margin-top:6px}
+.cells.is-empty{display:block;background:none;border:0}
+.cells[hidden]{display:none}
+
+/* notices: NO DATA / STALE */
+.notice{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;border:1px solid var(--line-2);border-left:2px solid var(--warn);padding:12px 16px;margin:0;background:var(--bg);text-align:left;max-width:66ch}
+.notice[hidden]{display:none}
+.notice .tag{font:600 12px/1.6 var(--mono);color:var(--warn);letter-spacing:.06em;white-space:nowrap}
+.notice p{margin:0;color:var(--fg-2);font-size:14px}
+.notice p.ts{font:400 12px/1.6 var(--mono);color:var(--mute);margin-top:2px}
+#staleNote{margin-top:20px}
+
+.roo{display:inline-flex;gap:10px;align-items:center;margin:26px 0 0;padding:4px 8px 4px 4px;color:var(--mute);background:none;border:1px solid transparent;font:inherit;text-align:left;cursor:pointer}
+.roo:hover{border-color:var(--line-2);color:var(--fg-2)}
+.roo img{width:26px;height:26px;border-radius:50%;object-fit:cover;flex:none;filter:grayscale(1) contrast(1.05)}
+.roo:active img{transform:translateY(1px)}
+.roo #rooLine{font-style:italic;font-size:14px;transition:opacity .12s linear}
+.roo #rooLine.swap{opacity:0}
+.roo #rooLine::before{content:'\201C'}.roo #rooLine::after{content:'\201D'}
+
+/* 02: the ring, drawn as hairline line-art */
+.uptime{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:40px;align-items:center;margin:0}
+.uptime[hidden]{display:none}
 #dial{display:block;width:100%;height:auto;overflow:visible}
-#dial .grad{fill:var(--lamp)}
-#dial .tick{stroke-linecap:round;stroke-width:7;fill:none}
-#dial .tick.ok{stroke:var(--euc)} #dial .tick.warn{stroke:var(--wattle)} #dial .tick.bad{stroke:var(--ember)}
-#dial .tick.none{stroke:var(--quiet);stroke-width:5}
-#dial .mark{fill:none;stroke-width:2.4;stroke-linecap:round}
-#dial .mark.warn{stroke:var(--wattle)} #dial .mark.bad{stroke:var(--ember)}
-#dial .num{font:500 13px var(--text);fill:var(--dust)}
-#dial .now{font:600 13px var(--text);fill:var(--lamp)}
+#dial .ring{fill:none;stroke:var(--line-2);stroke-width:1}
+#dial .grad{stroke:var(--line-2);stroke-width:1}
+#dial .grad.major{stroke:var(--dim)}
+#dial .tick{stroke-width:2;fill:none}
+#dial .tick.ok{stroke:var(--ok)} #dial .tick.warn{stroke:var(--warn)} #dial .tick.bad{stroke:var(--bad)} #dial .tick.none{stroke:var(--none)}
+#dial .mark{fill:none;stroke-width:1.5}
+#dial .mark.warn{stroke:var(--warn)} #dial .mark.bad{stroke:var(--bad)}
+#dial text{font:500 10.5px var(--mono);letter-spacing:.06em;fill:var(--mute)}
+#dial text.now{fill:var(--fg);font-weight:600}
 #dial .hit{fill:transparent}
 #dial .day{outline:none;cursor:default}
-#dial .day:focus-visible .hit{stroke:var(--brass);stroke-width:1.5;stroke-dasharray:3 3}
-#dial .day:focus-visible .tick,#dial .day:hover .tick{stroke-width:10}
-#dial .day.none:focus-visible .tick,#dial .day.none:hover .tick{stroke-width:8}
-#dial .needle{fill:var(--lamp)}
-#dial .pin{fill:var(--brass)}
-#dial .caption{font:500 13px var(--text);fill:var(--dust)}
-#dial.wind .tick{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .5s cubic-bezier(.3,.7,.3,1) forwards}
-#dial.wind .hand{transform-origin:220px 220px;animation:settle 1.3s cubic-bezier(.2,.8,.2,1) both}
-@keyframes draw{to{stroke-dashoffset:0}}
-@keyframes settle{from{transform:rotate(-200deg)}to{transform:rotate(0)}}
-@media (prefers-reduced-motion:reduce){#dial.wind .tick,#dial.wind .hand{animation:none;stroke-dashoffset:0;transform:none}}
+#dial .day:hover .tick,#dial .day:focus-visible .tick{stroke-width:3.5}
+#dial .day:focus-visible .hit{stroke:var(--fg);stroke-width:1;stroke-dasharray:2 3}
+#dial .needle{stroke:var(--fg);stroke-width:1.25}
+#dial .pin{fill:var(--fg)}
+#dial .pinring{fill:none;stroke:var(--line-2)}
+#dial .hand{transform-box:view-box;transform-origin:220px 220px;transition:transform .32s cubic-bezier(.3,.7,.2,1)}
+#dial .day{transition:opacity .15s linear}
+#dial.has-sel .day:not(.sel){opacity:.35}
+#dial .day.sel .tick{stroke-width:3.5}
+#dial .day.pin .hit{stroke:var(--line-2);stroke-width:1}
+#dial text.ro1{font-size:10px;fill:var(--mute)}
+#dial text.ro2{font:600 17px var(--mono);letter-spacing:-.02em;fill:var(--fg)}
+#dial text.ro3{font-size:10px;fill:var(--mute)}
+#dial .sweep{stroke:var(--fg);stroke-width:1;opacity:0;transform-box:view-box;transform-origin:220px 220px}
+#dial.scan .sweep{animation:sweep 1.1s linear both}
+#dial.scan .tick,#dial.scan .mark{animation:tickIn .2s linear both}
+@keyframes sweep{0%{transform:rotate(0);opacity:.8}92%{opacity:.8}100%{transform:rotate(360deg);opacity:0}}
+@keyframes tickIn{from{opacity:0}to{opacity:1}}
+.key{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.key li{display:grid;grid-template-columns:18px 56px minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.key i{display:block;width:2px;height:16px;margin-left:6px}
+.key i.ok{background:var(--ok)} .key i.warn{background:var(--warn)} .key i.bad{background:var(--bad)} .key i.none{background:var(--none);height:6px}
+.key code{font-size:12px;color:var(--mute)}
+.key .th{font:400 12px var(--mono);color:var(--mute);text-align:right}
+.hint{font-size:13px;color:var(--mute);margin:12px 0 0}
 
-.key{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:30px;font-size:14px;color:var(--dust);justify-content:center}
-.key span{display:inline-flex;align-items:center;gap:7px}
-.key i{display:inline-block;width:4px;height:14px;border-radius:2px}
-.key small{flex-basis:100%;text-align:center;font-size:13.5px}
-
-.answer h1{font:800 clamp(64px,9vw,116px)/.9 var(--display);letter-spacing:.004em;margin:0 0 26px;position:relative}
-.lamp{position:absolute;left:-.3em;top:.36em;width:.2em;height:.2em;border-radius:50%;background:var(--dust);box-shadow:0 0 0 .07em rgba(238,231,210,.08)}
-.lamp.operational{background:var(--euc);box-shadow:0 0 .35em rgba(88,184,132,.55)}
-.lamp.degraded{background:var(--wattle);box-shadow:0 0 .35em rgba(232,192,78,.5)}
-.lede{font-size:21px;line-height:1.5;max-width:31em;color:var(--lamp)}
-.meta{font-size:15px;color:var(--dust);margin-top:4px}
-.sample{display:inline-block;margin-left:.4em;padding:1px 9px;border-radius:999px;background:var(--wattle);color:#1E1A0C;font-weight:600;font-size:13px}
-.sample[hidden]{display:none}
-.stale{max-width:31em;padding:12px 16px;border-left:3px solid var(--wattle);background:rgba(232,192,78,.08);font-size:15.5px}
-.stale[hidden]{display:none}
-.roo{display:flex;gap:14px;align-items:center;margin:28px 0 0;max-width:31em}
-.roo img{width:52px;height:52px;border-radius:50%;object-fit:cover;flex:none;border:2px solid rgba(238,231,210,.15)}
-.roo p{margin:0;font-style:italic;color:var(--lamp-2);font-size:17px}
-.roo p::before{content:'\201C'}.roo p::after{content:'\201D'}
-
-/* the rest: heading on the left, content on the right, like a logbook */
-.row{display:grid;grid-template-columns:210px minmax(0,640px);gap:56px;padding:52px 0;border-top:1px solid var(--hair)}
-.row h2{font:700 30px/1.05 var(--display);letter-spacing:.01em;margin:3px 0 0}
-.row .sub{color:var(--lamp-2);max-width:36em}
-.ledger{margin:6px 0 0;padding:0;max-width:34em}
-.ledger div{display:grid;grid-template-columns:auto minmax(16px,1fr) auto;align-items:baseline;column-gap:10px;padding:7px 0}
-.ledger dt{color:var(--lamp-2)}
-.ledger dd.note{grid-column:1/-1;color:var(--dust);font-size:13.5px;line-height:1.4;margin-top:1px;font-weight:400;text-align:left}
-.ledger .lead{border-bottom:1.5px dotted rgba(238,231,210,.28);transform:translateY(-5px)}
-.ledger dd{margin:0;font-weight:600;text-align:right}
-.ledger dd.flag{color:var(--wattle)}
-.missing{color:var(--dust);font-style:italic}
-details{margin-top:22px;color:var(--dust);font-size:15px}
-summary{cursor:pointer;width:max-content;max-width:100%}
-summary:hover{color:var(--lamp)}
-
-table{width:100%;border-collapse:collapse;font-size:15px}
-th,td{text-align:left;padding:11px 10px 11px 0;border-bottom:1px solid var(--hair);vertical-align:top}
-th{font-weight:500;color:var(--dust);font-size:14px}
-td.n,th.n{text-align:right;padding-right:0;padding-left:12px;white-space:nowrap}
-td .fn{font-weight:600}
-td .what{display:block;color:var(--dust);font-size:14px;line-height:1.45;margin-top:2px}
-td.warn{color:var(--wattle);font-weight:600}
+/* tables */
+table{width:100%;border-collapse:collapse;font-size:14px}
+caption{caption-side:top;text-align:left;padding:0}
+caption.empty{color:var(--mute);font-size:14px;padding:4px 0}
+th,td{text-align:left;padding:10px 14px 10px 0;border-bottom:1px solid var(--line);vertical-align:baseline}
+thead th{font:500 10.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);border-bottom-color:var(--line-2);padding-top:0}
+thead th.n{font:500 10.5px/1.3 var(--mono)}
+th.n,td.n{text-align:right;font-family:var(--mono);font-size:13.5px;white-space:nowrap;padding-right:0;padding-left:14px}
+tbody th{font:500 13.5px var(--mono);color:var(--fg)}
+td.what{color:var(--mute);font-size:13.5px;line-height:1.45}
+td.warn{color:var(--warn)}
+td.warn::before{content:'▲ ';font-size:.7em;vertical-align:.12em}
+.ib{display:inline-block;width:56px;height:2px;background:var(--line);vertical-align:middle;margin-right:12px}
+.ib i{display:block;height:100%;background:var(--fg-2);transition:width .6s cubic-bezier(.2,.7,.2,1)}
+tbody tr{transition:background-color .1s linear}
+#fnTable tbody tr:hover,#svc tbody tr:hover{background:var(--hover)}
+#fnTable tbody tr:hover .ib i,#svc tbody tr:hover .ib i{background:var(--fg)}
 .scroll{overflow-x:auto}
+details{margin-top:18px}
+summary{cursor:pointer;width:max-content;max-width:100%;list-style:none;font:400 12.5px var(--mono);color:var(--mute)}
+summary::-webkit-details-marker{display:none}
+summary::before{content:'[+] '}
+details[open] summary::before{content:'[−] '}
+summary:hover{color:var(--fg);text-decoration:underline;text-underline-offset:.22em}
+details[open] summary{margin-bottom:12px}
+#dayTable td,#costTable td{font-family:var(--mono);font-size:13px}
 
-/* alarm ruler: 0 to 2 minutes */
-.ruler{position:relative;height:82px;margin:30px 6px 8px;max-width:600px}
-.ruler::before{content:'';position:absolute;left:0;right:0;top:46px;height:2px;background:rgba(238,231,210,.25);border-radius:1px}
-.ruler .zone{position:absolute;top:44px;height:6px;left:0;background:rgba(88,184,132,.35);border-radius:3px}
-.ruler .tk{position:absolute;top:42px;width:1.5px;height:10px;background:var(--dust);margin-left:-.75px}
-.ruler .tk span{position:absolute;top:16px;left:50%;transform:translateX(-50%);font-size:13px;color:var(--dust);white-space:nowrap}
-.ruler .pin{position:absolute;top:0;width:0}
-.ruler .pin i{position:absolute;top:38px;left:-9px;width:18px;height:18px;border-radius:50%;background:var(--lamp);border:4px solid var(--night)}
-.ruler .pin.p95 i{background:var(--night);border:2.5px solid var(--lamp);width:16px;height:16px;left:-8px;top:39px}
-.ruler .pin span{position:absolute;transform:translateX(-50%);white-space:nowrap;font-size:14px;font-weight:600}
-.ruler .pin.p50 span{top:0}.ruler .pin.p95 span{top:17px}
+/* 03: lateness ruler, 0 to 2 minutes */
+.ruler{position:relative;height:74px;margin:28px 8px 26px;max-width:640px}
+.ruler::before{content:'';position:absolute;left:0;right:0;top:42px;height:1px;background:var(--line-2)}
+.ruler .zone{position:absolute;top:41px;height:3px;left:0;background:var(--ok)}
+.ruler .tk{position:absolute;top:38px;width:1px;height:9px;background:var(--dim)}
+.ruler .tk span{position:absolute;top:14px;left:0;transform:translateX(-50%);font:400 11px var(--mono);color:var(--mute);white-space:nowrap}
+.ruler .pin{position:absolute;top:0;width:0;transition:left .9s cubic-bezier(.2,.7,.2,1)}
+.ruler .pin i{position:absolute;top:38px;left:-4px;width:9px;height:9px;background:var(--fg)}
+.ruler .pin.p95 i{background:var(--bg);border:1px solid var(--fg)}
+.ruler .pin span{position:absolute;transform:translateX(-50%);white-space:nowrap;font:500 11.5px var(--mono);color:var(--fg)}
+.ruler .pin.p50 span{top:0}.ruler .pin.p95 span{top:16px}
+.ruler .pin.edge-r span{transform:translateX(-100%)}
+.ruler .pin.edge-l span{transform:none}
+.ruler .pin i::after{content:'';position:absolute;left:3.5px;width:1px;bottom:100%;background:var(--dim)}
+.ruler .pin.p50 i::after{height:21px}.ruler .pin.p95 i::after{height:5px}
 
-.big{font:800 clamp(64px,9vw,96px)/.9 var(--display);margin:0 0 12px;letter-spacing:.005em}
-.chart{margin-top:26px;max-width:600px}
-.chart-label{font-size:14px;color:var(--dust);margin-bottom:6px}
+/* 05: cost */
+.big{font:500 clamp(40px,6.4vw,64px)/1 var(--mono);letter-spacing:-.035em;margin:0 0 10px}
+#costLine{font:400 13.5px var(--mono);color:var(--fg-2)}
+.chart{margin:26px 0 30px;max-width:720px}
+.chart-label{font:500 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin-bottom:8px}
 svg.bars{display:block;width:100%;height:auto;overflow:visible}
-svg.bars text{font:500 12px var(--text);fill:var(--dust)}
-svg.bars .base{stroke:rgba(238,231,210,.25);stroke-width:1}
-svg.bars .bar{fill:var(--lamp-2)}
+svg.bars text{font:400 10.5px var(--mono);fill:var(--mute)}
+svg.bars text.now{fill:var(--fg);font-weight:600}
+svg.bars .grid{stroke:var(--line);stroke-width:1}
+svg.bars .base{stroke:var(--line-2);stroke-width:1}
+svg.bars .bar{fill:var(--dim);pointer-events:none}
+svg.bars .bar.now{fill:var(--fg)}
 svg.bars .hit{fill:transparent;outline:none}
-svg.bars .hit:hover+.bar,svg.bars .hit:focus-visible+.bar{fill:#fff}
+svg.bars .hit:hover+.bar,svg.bars .hit:focus-visible+.bar{fill:var(--fg-2)}
+svg.bars .hit:focus-visible{stroke:var(--fg);stroke-width:1;stroke-dasharray:2 3}
+svg.bars .xh line{stroke:var(--fg-2);stroke-width:1;stroke-dasharray:2 3}
+svg.bars .xh rect{fill:var(--fg)}
+svg.bars .xh text{fill:var(--bg);font-weight:600}
+svg.bars .xh{opacity:0;transition:opacity .1s linear;pointer-events:none}
+svg.bars .xh.on{opacity:1}
+svg.bars.grow .bar{transform-box:fill-box;transform-origin:50% 100%;transform:scaleY(0)}
+svg.bars.grow.grown .bar{transform:none;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+#svc{max-width:720px}
+#svc td.ibc{width:45%}
+#svc td.ibc .ib{width:100%;max-width:280px}
 
-ol.flow{margin:4px 0 26px;padding:0;list-style:none;counter-reset:s;max-width:36em}
-ol.flow li{counter-increment:s;position:relative;padding:0 0 14px 44px}
-ol.flow li::before{content:counter(s);position:absolute;left:0;top:-3px;width:28px;height:28px;border-radius:50%;border:1.5px solid rgba(238,231,210,.35);display:grid;place-items:center;font:700 15px/1 var(--display);color:var(--lamp)}
-ol.flow li:not(:last-child)::after{content:'';position:absolute;left:14px;top:28px;bottom:2px;width:1.5px;background:rgba(238,231,210,.18)}
-.never{max-width:36em;color:var(--lamp-2)}
+/* 06: method */
+.pipeline{margin:0 0 26px;padding:16px 18px;border:1px solid var(--line);font:400 12.5px/1.55 var(--mono);color:var(--fg-2);overflow-x:auto;max-width:640px}
+.pipeline b{color:var(--fg);font-weight:500}
+.pipeline .c{color:var(--mute)}
+.pipeline [data-s]{transition:opacity .15s linear}
+.pipeline.focus [data-s]{opacity:.28}
+.pipeline.focus [data-s].lit{opacity:1}
+.pipeline [data-s].lit b{color:var(--ok)}
+ol.flow{margin:0 0 28px;padding:0;list-style:none;counter-reset:s;max-width:66ch}
+ol.flow li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);padding:10px 0;border-bottom:1px solid var(--line);color:var(--fg-2)}
+ol.flow li:first-child{border-top:1px solid var(--line)}
+ol.flow li::before{content:counter(s,decimal-leading-zero);font:500 12.5px/1.75 var(--mono);color:var(--mute)}
+ol.flow li{cursor:default;transition:color .12s linear}
+ol.flow li.lit{color:var(--fg)}
+ol.flow li.lit::before{color:var(--ok)}
+ol.flow li:focus-visible{outline-offset:-1px}
+.box{border:1px solid var(--line-2);padding:14px 18px 16px;max-width:66ch}
+.box .tag{margin:0 0 10px;font:600 11.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--fg)}
+.box p{color:var(--fg-2);margin:0 0 6px;font-size:14px}
+.box ul{margin:0;padding:0;list-style:none}
+.box li{font-size:14px;color:var(--fg-2);padding:3px 0 3px 22px;position:relative}
+.box li::before{content:'×';position:absolute;left:2px;font-family:var(--mono);color:var(--mute)}
 
-footer{border-top:1px solid var(--hair);padding:28px 0 48px;color:var(--dust);font-size:14px}
-footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 24px}
+footer{border-top:1px solid var(--line)}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;padding-top:18px;padding-bottom:28px;font:400 12px/1.5 var(--mono);color:var(--mute)}
 
-.tip{position:fixed;z-index:50;pointer-events:none;padding:9px 12px;border-radius:8px;background:#F4EEDC;color:#14262A;font-size:14px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translate(-50%,calc(-100% - 12px));transition:opacity .12s;max-width:240px}
+.tip{position:fixed;z-index:50;pointer-events:none;padding:8px 10px;background:var(--bg);border:1px solid var(--line-2);color:var(--fg-2);font:400 12px/1.5 var(--mono);opacity:0;transform:translate(-50%,calc(-100% - 10px));transition:opacity .1s linear;max-width:250px}
 .tip.on{opacity:1}
-.tip b{font-weight:600}
+.tip b{font-weight:600;color:var(--fg)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-@media (max-width:900px){
-  .hero{grid-template-columns:1fr;gap:30px;padding-top:8px}
-  .dial-box{max-width:420px;margin:0 auto;width:100%}
-  .answer{order:-1}
-  .row{grid-template-columns:1fr;gap:14px;padding:40px 0}
+@media (max-width:760px){
+  .uptime{grid-template-columns:minmax(0,1fr);gap:24px}
+  #dial{max-width:340px;margin:0 auto}
+  .cells{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@media (max-width:560px){
+@media (max-width:600px){
   .wrap{padding:0 20px}
-  .top nav{gap:16px;font-size:14px}
-  .top nav .opt{display:none}
-  .lede{font-size:18.5px}
-  .answer h1{padding-left:.3em}.lamp{left:0}
-  .thr{display:none}
+  .metastrip{flex-direction:column;align-items:flex-start}
+  #updated span{display:block}
+  .toc{display:none}
+  #updated span+span::before{content:none}
+  .topbar nav{gap:14px;font-size:12.5px}
+  .topbar nav .opt{display:none}
+  .sec{padding:32px 0 40px}
+  .lede{font-size:16px}
+  .key li{grid-template-columns:18px 50px minmax(0,1fr) auto;font-size:13.5px}
+  .pipeline{font-size:11.5px;padding:14px}
+  /* the functions table becomes stacked records */
+  #fnTable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #fnTable tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}
+  #fnTable tbody th,#fnTable td{display:block;border:0;padding:2px 0}
+  #fnTable tbody th{font-size:14px;padding-bottom:4px}
+  #fnTable td.what{padding-bottom:8px}
+  #fnTable td.n{display:flex;justify-content:space-between;align-items:center;text-align:left;padding-left:0}
+  #fnTable td.n::before{content:attr(data-label);font:500 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin-right:auto}
+  #fnTable td.warn::before{content:attr(data-label)}
+  #fnTable td.n .ib{width:40px;margin:0 10px 0 auto}
+}
+@media print{
+  :root{--bg:#fff;--fg:#000;--fg-2:#222;--mute:#555;--line:#ccc;--line-2:#999;--dim:#999;--ok:#1A7F37;--warn:#9A6700;--bad:#CF222E;--none:#ccc;color-scheme:light}
+  body{font-size:10.5pt}
+  .topbar nav,.skip,.tip,summary{display:none}
+  .wrap,.metastrip{padding-left:0;padding-right:0;max-width:none}
+  .sec{padding:18pt 0;break-inside:auto}
+  .sec .sid,h2,h3{break-after:avoid}
+  .cells,.notice,.box,.pipeline,tr,.uptime,.ruler,.chart{break-inside:avoid}
+  .scroll,.pipeline{overflow:visible}
+  #dial{max-width:300px}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <a class="brand" href="./"><img src="kangaroo.png" alt="">FunReminder</a>
+<a class="skip" href="#main">Skip to the report</a>
+<header class="top">
+  <div class="wrap topbar">
+    <a class="brand" href="./"><img src="kangaroo.png" alt="" width="22" height="22"><span>FunReminder</span><span class="slash">/</span><span>status</span></a>
     <nav aria-label="Main">
       <a class="opt" href="./">Showcase</a>
       <a href="https://deminh.com/1/">Open the app</a>
       <a class="opt" href="https://github.com/DeMinhDeRozan/FunReminder" target="_blank" rel="noopener">Source code</a>
     </nav>
-  </header>
+  </div>
+  <div class="metawrap"><div class="wrap metastrip">
+    <p id="updated"><span>Last checked: <b>–</b></span></p>
+    <span class="sample" id="sampleTag" hidden>[SAMPLE DATA]</span>
+    <nav class="toc" id="toc" aria-label="Sections">
+      <a href="#s1" title="Status">01<span class="nm"> Status</span></a><a href="#s2" title="Uptime">02<span class="nm"> Uptime</span></a><a href="#s3" title="Alarms">03<span class="nm"> Alarms</span></a><a href="#s4" title="Functions">04<span class="nm"> Functions</span></a><a href="#s5" title="Cost">05<span class="nm"> Cost</span></a><a href="#s6" title="Method">06<span class="nm"> Method</span></a>
+    </nav>
+  </div></div>
+</header>
 
-  <main>
-    <section class="hero" aria-labelledby="stateText">
-      <figure class="dial-box">
-        <svg id="dial" viewBox="0 0 440 440" role="group" aria-label="The last 30 days of the reminder API"></svg>
-        <figcaption class="key">
-          <span><i style="background:var(--euc)"></i>No errors</span>
-          <span><i style="background:var(--wattle)"></i>A few errors</span>
-          <span><i style="background:var(--ember)"></i>Under 99%</span>
-          <span><i style="background:var(--quiet)"></i>No traffic</span>
-          <small>One mark per day. Longer marks mean more requests.</small>
-        </figcaption>
-      </figure>
-      <div class="answer">
-        <h1><span class="lamp" id="state" role="img" aria-label="unknown"></span><span id="stateText">Checking on Roo</span></h1>
-        <p class="lede" id="summary">Reading the latest numbers.</p>
-        <p class="meta"><span id="updated"></span><span class="sample" id="sampleTag" hidden>Sample data</span></p>
-        <p class="stale" id="staleNote" hidden></p>
-        <div class="roo"><img src="kangaroo.png" alt="Roo"><p id="rooLine">Hang on, mate. Countin'.</p></div>
-      </div>
-    </section>
+<main id="main" class="wrap">
+  <section class="sec first" id="s1" aria-labelledby="stateText">
+    <p class="sid"><b>01</b>Status</p>
+    <p class="statusline"><span class="vh">Status: </span><span class="badge unknown" id="state">[CHECKING]</span></p>
+    <h1 id="stateText">Checking on Roo</h1>
+    <p class="lede" id="summary">Reading the latest numbers.</p>
+    <dl class="cells" id="findings" aria-label="Last 24 hours" hidden></dl>
+    <div class="notice" id="staleNote" role="status" hidden></div>
+    <button class="roo" id="rooBtn" type="button" title="Poke Roo"><img src="kangaroo.png" alt="Roo:"><span id="rooLine">Hang on, mate. Countin'.</span><span class="vh"> Poke Roo for another line.</span></button>
+  </section>
 
-    <section class="row" aria-labelledby="h-week">
-      <h2 id="h-week">This week</h2>
-      <div>
-        <dl class="ledger" id="weekLedger"></dl>
-        <details><summary>Every day of the last 30, as a table</summary><div class="scroll"><table id="dayTable"></table></div></details>
-      </div>
-    </section>
+  <section class="sec" id="s2" aria-labelledby="h-up">
+    <p class="sid"><b>02</b>Uptime</p>
+    <h2 id="h-up">The last 30 days</h2>
+    <figure class="uptime" id="uptime">
+      <svg id="dial" viewBox="0 0 440 440" role="group" aria-label="The last 30 days of the reminder API"></svg>
+      <figcaption>
+        <ul class="key">
+          <li><i class="ok"></i><code>[OK]</code><span>No errors</span><span class="th">100%</span></li>
+          <li><i class="warn"></i><code>[ • ]</code><span>A few errors</span><span class="th">≥ 99%</span></li>
+          <li><i class="bad"></i><code>[ × ]</code><span>Under 99%</span><span class="th">&lt; 99%</span></li>
+          <li><i class="none"></i><code>[ – ]</code><span>No traffic</span><span class="th">0 req</span></li>
+        </ul>
+        <p class="hint">One mark per day. Longer marks mean more requests. Point at a day, or use the arrow keys, to read it; click to pin.</p>
+      </figcaption>
+    </figure>
+    <h3 id="h-week">This week</h3>
+    <dl class="cells" id="weekLedger" aria-labelledby="h-week"></dl>
+    <details><summary>Every day of the last 30, as a table</summary><div class="scroll"><table id="dayTable"></table></div></details>
+  </section>
 
-    <section class="row" aria-labelledby="h-alarms">
-      <h2 id="h-alarms">Alarms</h2>
-      <div>
-        <p class="sub">A reminder is due at the start of its minute, and an open tab checks every 15 seconds, so ringing within a minute is how it's meant to work. If nobody's around for two minutes, the sweeper steps in with a push notification and, for signed-in users, an email.</p>
-        <p id="lateText"></p>
-        <div class="ruler" id="late" aria-hidden="true"></div>
-        <dl class="ledger" id="alarmLedger"></dl>
-      </div>
-    </section>
+  <section class="sec" id="s3" aria-labelledby="h-alarms">
+    <p class="sid"><b>03</b>Alarms</p>
+    <h2 id="h-alarms">How fast alarms ring</h2>
+    <p class="sub">A reminder is due at the start of its minute, and an open tab checks every 15 seconds, so ringing within a minute is how it's meant to work. If nobody's around for two minutes, the sweeper steps in with a push notification and, for signed-in users, an email.</p>
+    <p id="lateText"></p>
+    <div class="ruler" id="late" aria-hidden="true"></div>
+    <dl class="cells" id="alarmLedger" aria-labelledby="h-alarms"></dl>
+  </section>
 
-    <section class="row" aria-labelledby="h-fns">
-      <h2 id="h-fns">The Lambdas</h2>
-      <div>
-        <p class="sub">Four small functions do the work. These are the last seven days; "slowest" is the time that 95 runs in 100 beat.</p>
-        <div class="scroll"><table id="fnTable"></table></div>
-      </div>
-    </section>
+  <section class="sec" id="s4" aria-labelledby="h-fns">
+    <p class="sid"><b>04</b>Functions</p>
+    <h2 id="h-fns">The Lambdas</h2>
+    <p class="sub">Four small functions do the work. These are the last seven days; "slowest" is the time that 95 runs in 100 beat.</p>
+    <div class="scroll"><table id="fnTable"></table></div>
+  </section>
 
-    <section class="row" aria-labelledby="h-cost">
-      <h2 id="h-cost">What it costs</h2>
-      <div>
-        <p class="big" id="costBig">&nbsp;</p>
-        <p id="costLine"></p>
-        <p class="sub" id="costScope">Usage charges on the AWS account, before credits, tax not included.</p>
-        <div class="chart" id="costChart"></div>
-        <dl class="ledger" id="svc" style="margin-top:22px"></dl>
-        <details><summary>Every day this month, as a table</summary><div class="scroll"><table id="costTable"></table></div></details>
-      </div>
-    </section>
+  <section class="sec" id="s5" aria-labelledby="h-cost">
+    <p class="sid"><b>05</b>Cost</p>
+    <h2 id="h-cost">What it costs</h2>
+    <p class="big" id="costBig">&nbsp;</p>
+    <p id="costLine"></p>
+    <p class="sub" id="costScope">Usage charges on the AWS account, before credits, tax not included.</p>
+    <div class="chart" id="costChart"></div>
+    <table id="svc"></table>
+    <details><summary>Every day this month, as a table</summary><div class="scroll"><table id="costTable"></table></div></details>
+  </section>
 
-    <section class="row" aria-labelledby="h-how">
-      <h2 id="h-how">How this page works</h2>
-      <div>
-        <ol class="flow">
-          <li>Every hour, EventBridge Scheduler wakes a small Lambda called StatusPublisher.</li>
-          <li>It reads CloudWatch metrics for the API and the four functions, and asks Logs Insights when each alarm actually rang.</li>
-          <li>Once a day it asks Cost Explorer for the bill. Each question costs US$0.01, so once is plenty.</li>
-          <li>It writes everything into one file in S3. Its IAM role can't write anywhere else.</li>
-          <li>CloudFront serves this page, and the page reads that file.</li>
-        </ol>
-        <p class="never">What never ends up here: who you are (no user ids, emails or IP addresses), what you asked Roo to remind you about, or how the abuse filters make up their mind.</p>
-      </div>
-    </section>
-  </main>
-</div>
+  <section class="sec" id="s6" aria-labelledby="h-how">
+    <p class="sid"><b>06</b>Method</p>
+    <h2 id="h-how">How this page works</h2>
+<pre class="pipeline" id="pipeline" aria-hidden="true"><span data-s="1"><b>EventBridge Scheduler</b>       <span class="c">every hour</span></span>
+<span data-s="1">  │</span>
+<span data-s="1">  ▼</span>
+<span data-s="2"><b>StatusPublisher</b> (Lambda)</span>
+<span data-s="2">  ├─ CloudWatch metrics      <span class="c">API + 4 functions</span></span>
+<span data-s="2">  ├─ Logs Insights           <span class="c">when alarms rang</span></span>
+<span data-s="3">  └─ <b>Cost Explorer</b>           <span class="c">once a day</span></span>
+<span data-s="4">  │</span>
+<span data-s="4">  ▼</span>
+<span data-s="4"><b>S3</b> status/status.json      <span class="c">only file it can write</span></span>
+<span data-s="5">  │</span>
+<span data-s="5">  ▼</span>
+<span data-s="5"><b>CloudFront</b> ──▶ this page</span></pre>
+    <ol class="flow">
+      <li data-s="1" tabindex="0">Every hour, EventBridge Scheduler wakes a small Lambda called StatusPublisher.</li>
+      <li data-s="2" tabindex="0">It reads CloudWatch metrics for the API and the four functions, and asks Logs Insights when each alarm actually rang.</li>
+      <li data-s="3" tabindex="0">Once a day it asks Cost Explorer for the bill. Each question costs US$0.01, so once is plenty.</li>
+      <li data-s="4" tabindex="0">It writes everything into one file in S3. Its IAM role can't write anywhere else.</li>
+      <li data-s="5" tabindex="0">CloudFront serves this page, and the page reads that file.</li>
+    </ol>
+    <div class="box" role="note">
+      <p class="tag">Data not collected</p>
+      <p>What never ends up here:</p>
+      <ul>
+        <li>Who you are (no user ids, emails or IP addresses)</li>
+        <li>What you asked Roo to remind you about</li>
+        <li>How the abuse filters make up their mind</li>
+      </ul>
+    </div>
+  </section>
+</main>
 
-<footer><div class="wrap"><span>FunReminder is a personal project by DeMinh DeRozan Le.</span><span id="schemaNote"></span></div></footer>
+<footer><div class="wrap"><span>by DeMinh DeRozan</span><span id="schemaNote"></span></div></footer>
 <div class="tip" id="tip" role="tooltip"></div>
+
+<!-- ===================== SAMPLE DATA: removable =====================
+     Only used when the page is opened with ?sample (previews, screenshots, tests).
+     Every number in here is made up. Delete this whole <script> block and the
+     page still works; ?sample then just loads the real file like normal. -->
+<script id="sample-data">
+window.__statusSample = function () {
+  var now = Date.now(), days = [], cd = [];
+  for (var i = 29; i >= 0; i--) {
+    var dt = new Date(now - i * 864e5).toISOString().slice(0, 10), rq = 40 + Math.round(60 * Math.abs(Math.sin(i * 1.7)));
+    var e5 = i === 11 ? 2 : 0, rqx = i === 20 ? 0 : rq;
+    days.push({ date: dt, requests: rqx, errors_5xx: rqx ? e5 : 0, errors_4xx: i % 5, availability: rqx ? (rq - e5) / rq : null });
+  }
+  days[26].requests = 200; days[26].errors_5xx = 1; days[26].availability = 0.995;
+  var start = new Date(); start.setUTCDate(1);
+  for (var t = new Date(start); t <= new Date(); t.setUTCDate(t.getUTCDate() + 1)) cd.push({ date: t.toISOString().slice(0, 10), amount: Math.round((0.01 + Math.abs(Math.sin(t.getUTCDate())) * 0.06) * 100) / 100 });
+  return {
+    schema: 1, generated_at: new Date(now - 17 * 60000).toISOString(), overall: { state: 'operational', reasons: [] }, sections_failed: [],
+    api: { window_24h: { requests: 427, errors_5xx: 0, errors_4xx: 3, availability: 1, latency_p50_ms: 61, latency_p95_ms: 94 },
+           window_7d: { requests: 1749, errors_5xx: 0, errors_4xx: 5, availability: 1 }, daily: days },
+    functions: [
+      { name: 'deminh17', role: 'Reads your reminder (Bedrock), checks limits and bans, saves it', invocations_7d: 51, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 2810 },
+      { name: 'CheckReminder', role: "Answers the page's poll and rings due reminders", invocations_7d: 1616, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 96 },
+      { name: 'PendingSweeper', role: 'Every minute: catches reminders nobody was around to hear', invocations_7d: 10079, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 410 },
+      { name: 'remindyoubro-push-sender', role: 'Sends the Web Push notification', invocations_7d: 0, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: null }],
+    alarms: { window_days: 7, rung: 58, lateness_p50_s: 21, lateness_p95_s: 49, within_60s: 0.983, expired: 3, caught_by_sweeper: 12, emails_sent: 4 },
+    cost: { updated_at: new Date(now - 5 * 3600000).toISOString(), scope: 'account', basis: 'usage', currency: 'USD', month: cd[0].date.slice(0, 7),
+            month_to_date: Math.round(cd.reduce(function (a, b) { return a + b.amount; }, 0) * 100) / 100, last_month: { month: '2026-11', total: 1.17 }, daily: cd,
+            services: [{ name: 'Amazon Bedrock', amount: 0.14 }, { name: 'Amazon CloudFront', amount: 0.06 }, { name: 'AWS Key Management Service', amount: 0.05 }, { name: 'Amazon CloudWatch', amount: 0.03 }, { name: 'Amazon Simple Storage Service', amount: 0.01 }] }
+  };
+};
+</script>
+<!-- =================== end of SAMPLE DATA block =================== -->
 
 <script>
 (function () {
@@ -265,8 +461,35 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
   var $ = function (id) { return document.getElementById(id); };
   var qs = new URLSearchParams(location.search);
   var NS = 'http://www.w3.org/2000/svg';
-  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var firstPaint = true;
+  var firstPaint = true, lastISO = null;
+  var reduce = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var sampleMode = false, genAt = null, curState = 'unknown', rooIdx = 0;
+
+  /* run fn once the element is on screen (straight away when motion is off or IO is missing) */
+  function onSeen(el, fn) {
+    if (reduce || !('IntersectionObserver' in window)) { fn(); return; }
+    var io = new IntersectionObserver(function (es) {
+      if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); fn(); }
+    }, { threshold: 0.35 });
+    io.observe(el);
+  }
+  /* figures count up from zero the first time they are seen; the final text is exactly what render wrote */
+  function countUp(el) {
+    if (reduce || !firstPaint) return;
+    var fin = el.textContent, m = /^(\D*?)(\d[\d,]*(?:\.\d+)?)(.*)$/.exec(fin);
+    if (!m) return;
+    var target = parseFloat(m[2].replace(/,/g, '')), dec = (m[2].split('.')[1] || '').length;
+    var f = new Intl.NumberFormat('en-AU', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: m[2].indexOf(',') >= 0 });
+    el.textContent = m[1] + f.format(0) + m[3];
+    onSeen(el, function () {
+      var t0 = performance.now(), D = 700;
+      (function step(t) {
+        var k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3);
+        el.textContent = k < 1 ? m[1] + f.format(target * e) + m[3] : fin;
+        if (k < 1) requestAnimationFrame(step);
+      })(t0);
+    });
+  }
 
   /* text only, never innerHTML with data */
   function h(tag, attrs) {
@@ -304,10 +527,30 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
     var hrs = Math.round(m / 60);
     return hrs < 48 ? hrs + (hrs === 1 ? ' hour ago' : ' hours ago') : Math.round(hrs / 24) + ' days ago';
   }
+  function agoShort(iso) {
+    var m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + ' min ago';
+    var hrs = Math.round(m / 60);
+    return hrs < 48 ? hrs + ' h ago' : Math.round(hrs / 24) + ' d ago';
+  }
   function clockTime(t) { return new Date(t).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' '); }
+  function stamp(iso) { return new Date(iso).toLocaleString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' '); }
   function dayClass(a) { return a == null ? 'none' : a >= 0.99995 ? 'ok' : a >= 0.99 ? 'warn' : 'bad'; }
   function failed(sec) { return !sec || sec.error; }
-  function missing(where, what) { where.replaceChildren(h('p', { class: 'missing', text: what + " didn't come through on the last check. The next check is within the hour." })); }
+
+  /* NO DATA / STALE notices */
+  function notice(tag, msg, ts) {
+    return h('div', { class: 'notice', role: 'status' },
+      h('span', { class: 'tag', text: '[' + tag + ']' }),
+      h('div', null, h('p', { text: msg }), h('p', { class: 'ts', text: ts })));
+  }
+  function missing(where, what) {
+    var n = notice('NO DATA', what + " didn't come through on the last check. The next check is within the hour.",
+      lastISO ? 'Last check: ' + stamp(lastISO) : 'Last check: none on record');
+    if (where.tagName === 'TABLE') where.replaceChildren(h('caption', null, n));
+    else { where.replaceChildren(n); where.classList.add('is-empty'); }
+  }
 
   /* tooltip, for pointer and keyboard */
   var tip = $('tip');
@@ -326,113 +569,209 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
     el.addEventListener('mouseleave', hideTip);
     el.addEventListener('blur', hideTip);
   }
-  function ledger(where, rows) {
+
+  /* summary cells: [label, value, note, flagged] */
+  function cells(where, rows) {
     where.replaceChildren();
+    where.classList.remove('is-empty');
     rows.forEach(function (r) {
       where.appendChild(h('div', null,
         h('dt', { text: r[0] }),
-        h('span', { class: 'lead', 'aria-hidden': 'true' }),
-        h('dd', { class: r[3] ? 'flag' : '', text: r[1] }),
+        h('dd', { class: 'v' + (r[3] ? ' flag' : ''), text: r[1] }),
         r[2] ? h('dd', { class: 'note', text: r[2] }) : null));
     });
+    where.querySelectorAll('dd.v').forEach(countUp);
+  }
+  function inlineBar(frac) {
+    var b = h('span', { class: 'ib', 'aria-hidden': 'true' }, h('i'));
+    var w = Math.max(0, Math.min(100, frac * 100)).toFixed(1) + '%';
+    if (reduce || !firstPaint) b.firstChild.style.width = w;
+    else { b.firstChild.style.width = '0%'; setTimeout(function () { onSeen(b, function () { b.firstChild.style.width = w; }); }, 0); }
+    return b;
+  }
+  function thead(cols) {
+    return h('thead', null, h.apply(null, ['tr', null].concat(cols.map(function (c) {
+      return h('th', { scope: 'col', class: c[1] || '', text: c[0] });
+    }))));
   }
 
-  /* ---------------------------------------------------------------- the dial */
-  var C = 220, R0 = 112, RMAX = 74;
+  /* ---------------------------------------------------------------- 02: the ring */
+  var C = 220, R0 = 108, RMAX = 62;
   function polar(r, deg) { var a = (deg - 90) * Math.PI / 180; return [C + r * Math.cos(a), C + r * Math.sin(a)]; }
   function pt(p) { return p[0].toFixed(2) + ',' + p[1].toFixed(2); }
+  var ring = { days: [], els: [], degs: [], pinned: null, ro: null, hand: null, total: null };
+  function readout(l1, l2, l3) { ring.ro[0].textContent = l1; ring.ro[1].textContent = l2; ring.ro[2].textContent = l3; }
+  function ringShow(i) {
+    var svg = $('dial');
+    ring.els.forEach(function (g, j) { g.classList.toggle('sel', j === i); });
+    svg.classList.toggle('has-sel', i != null);
+    if (i == null) {                                                   // nothing picked: the whole window
+      ring.hand.style.transform = 'rotate(0deg)';
+      readout('30 DAYS', ring.total.avail, ring.total.req);
+      return;
+    }
+    var d = ring.days[i];
+    ring.hand.style.transform = 'rotate(' + ring.degs[i] + 'deg)';
+    readout(dayLabel(d.date, true).toUpperCase(),
+      d.availability == null ? 'no traffic' : pctTxt(d.availability),
+      num(d.requests) + ' REQ  ' + num(d.errors_5xx) + ' ERR');
+  }
+  function ringRest() { ringShow(ring.pinned); }
   function drawDial(days) {
     var svg = $('dial');
     svg.replaceChildren();
-    svg.classList.toggle('wind', firstPaint && !reduce);
-    for (var k = 0; k < 180; k++) {                                     // graduation: six points a day
-      var p = polar(R0 - 22, k * 2);
-      svg.appendChild(s('circle', { class: 'grad', cx: p[0].toFixed(2), cy: p[1].toFixed(2), r: k % 6 ? 0.9 : 1.6, opacity: k % 6 ? 0.25 : 0.6 }));
+    var scan = firstPaint && !reduce;
+    svg.classList.toggle('scan', scan);
+    ring.days = days; ring.els = []; ring.degs = []; ring.pinned = null;
+    var req = 0, bad = 0;
+    days.forEach(function (d) { req += d.requests || 0; bad += d.errors_5xx || 0; });
+    ring.total = { avail: req ? pctTxt((req - bad) / req) : 'no traffic', req: num(req) + ' REQ' };
+    svg.appendChild(s('circle', { class: 'ring', cx: C, cy: C, r: R0 }));
+    for (var k = 0; k < 120; k++) {                                     // hairline graduation, four to a day
+      var major = k % 4 === 0, g1 = polar(R0 - 5, k * 3), g2 = polar(R0 - (major ? 13 : 9), k * 3);
+      svg.appendChild(s('line', { class: major ? 'grad major' : 'grad', x1: g1[0].toFixed(2), y1: g1[1].toFixed(2), x2: g2[0].toFixed(2), y2: g2[1].toFixed(2) }));
     }
     var max = Math.max.apply(null, days.map(function (d) { return d.requests; }).concat([1]));
     var n = days.length;
     days.forEach(function (d, i) {
-      var deg = (i + 1 - n) * (360 / 30);                               // today at twelve o'clock, older days anticlockwise from it
+      var deg = (i + 1 - n) * (360 / 30);                               // today at twelve o'clock, older days anticlockwise
       var cls = dayClass(d.availability);
-      var len = cls === 'none' ? 4 : 16 + (RMAX - 16) * Math.sqrt(d.requests / max);
-      var a = polar(R0, deg), b = polar(R0 + len, deg);
-      var g = s('g', { class: 'day ' + cls, tabindex: 0, role: 'img',
+      var len = cls === 'none' ? 5 : 14 + (RMAX - 14) * Math.sqrt(d.requests / max);
+      var a = polar(R0 + 4, deg), b = polar(R0 + 4 + len, deg);
+      var g = s('g', { class: 'day ' + cls, tabindex: i === n - 1 ? 0 : -1, role: 'img',
         'aria-label': dayLabel(d.date, true) + ': ' + (d.availability == null ? 'no traffic' : pctTxt(d.availability) + ' available, ' + d.requests + ' requests, ' + d.errors_5xx + ' server errors') });
-      g.appendChild(s('path', { class: 'hit', d: 'M' + pt(polar(R0 - 14, deg - 6)) + 'L' + pt(polar(R0 + RMAX + 26, deg - 6)) + 'L' + pt(polar(R0 + RMAX + 26, deg + 6)) + 'L' + pt(polar(R0 - 14, deg + 6)) + 'Z' }));
-      var line = s('line', { class: 'tick ' + cls, x1: a[0].toFixed(2), y1: a[1].toFixed(2), x2: b[0].toFixed(2), y2: b[1].toFixed(2), pathLength: 1 });
-      line.style.animationDelay = (i * 28) + 'ms';
+      g.appendChild(s('path', { class: 'hit', d: 'M' + pt(polar(R0 - 16, deg - 6)) + 'L' + pt(polar(R0 + RMAX + 22, deg - 6)) + 'L' + pt(polar(R0 + RMAX + 22, deg + 6)) + 'L' + pt(polar(R0 - 16, deg + 6)) + 'Z' }));
+      var line = s('line', { class: 'tick ' + cls, x1: a[0].toFixed(2), y1: a[1].toFixed(2), x2: b[0].toFixed(2), y2: b[1].toFixed(2) });
+      var delay = Math.round(((deg + 360) % 360) / 360 * 1100) + 'ms';   // ticks appear as the sweep passes
+      if (scan) line.style.animationDelay = delay;
       g.appendChild(line);
-      if (cls === 'warn' || cls === 'bad') {                            // shape as well as colour
-        var m = polar(R0 + len + 13, deg);
-        if (cls === 'bad') g.appendChild(s('path', { class: 'mark bad', d: 'M' + (m[0] - 4).toFixed(2) + ',' + (m[1] - 4).toFixed(2) + 'l8,8M' + (m[0] + 4).toFixed(2) + ',' + (m[1] - 4).toFixed(2) + 'l-8,8' }));
-        else g.appendChild(s('circle', { class: 'mark warn', cx: m[0].toFixed(2), cy: m[1].toFixed(2), r: 3.4 }));
+      if (cls === 'warn' || cls === 'bad') {                            // a shape as well as a colour
+        var m = polar(R0 + 4 + len + 10, deg), mk;
+        if (cls === 'bad') mk = s('path', { class: 'mark bad', d: 'M' + (m[0] - 3.5).toFixed(2) + ',' + (m[1] - 3.5).toFixed(2) + 'l7,7M' + (m[0] + 3.5).toFixed(2) + ',' + (m[1] - 3.5).toFixed(2) + 'l-7,7' });
+        else mk = s('circle', { class: 'mark warn', cx: m[0].toFixed(2), cy: m[1].toFixed(2), r: 2.8 });
+        if (scan) mk.style.animationDelay = delay;
+        g.appendChild(mk);
       }
-      hover(g, [dayLabel(d.date, true), d.availability == null ? 'No traffic' : pctTxt(d.availability) + ' available', num(d.requests) + ' requests', num(d.errors_5xx) + ' server errors', num(d.errors_4xx) + ' turned away on purpose']);
+      g.addEventListener('mouseenter', function () { ringShow(i); });
+      g.addEventListener('mouseleave', ringRest);
+      g.addEventListener('focus', function () {                          // roving tabindex: the focused day is the one Tab returns to
+        ring.els.forEach(function (x) { x.setAttribute('tabindex', x === g ? 0 : -1); });
+        ringShow(i);
+      });
+      g.addEventListener('blur', ringRest);
+      g.addEventListener('click', function () {
+        if (ring.pinned != null) ring.els[ring.pinned].classList.remove('pin');
+        ring.pinned = ring.pinned === i ? null : i;
+        if (ring.pinned != null) g.classList.add('pin');
+        ringShow(i);
+      });
+      g.addEventListener('keydown', function (e) {                    // roving focus round the ring
+        var j = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, Home: 0, End: n - 1 }[e.key];
+        if (e.key === 'Escape') { if (ring.pinned != null) ring.els[ring.pinned].classList.remove('pin'); ring.pinned = null; g.blur(); ringShow(null); return; }
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.dispatchEvent(new MouseEvent('click')); return; }
+        if (j == null) return;
+        e.preventDefault();
+        j = (j + n) % n;
+        ring.els[j].focus();
+      });
+      ring.els.push(g); ring.degs.push(deg);
       svg.appendChild(g);
       var back = n - 1 - i;
-      if (back && back % 5 === 0) {                                     // a date every five days, outside the marks
-        var t = polar(R0 + RMAX + 38, deg);
-        svg.appendChild(s('text', { class: 'num', x: t[0].toFixed(2), y: (t[1] + 4).toFixed(2), 'text-anchor': 'middle' }, dayLabel(d.date)));
+      if (back && back % 5 === 0) {                                     // a date every five days
+        var t = polar(R0 + RMAX + 30, deg);
+        svg.appendChild(s('text', { class: 'num', x: t[0].toFixed(2), y: (t[1] + 4).toFixed(2), 'text-anchor': 'middle' }, dayLabel(d.date).toUpperCase()));
       }
     });
-    var top = polar(R0 + RMAX + 38, 0);
-    svg.appendChild(s('text', { class: 'now', x: top[0], y: top[1] + 4, 'text-anchor': 'middle' }, 'today'));
-    var hand = s('g', { class: 'hand' });
-    var tipY = C - R0 + 6;
-    hand.appendChild(s('path', { class: 'needle', d: 'M218.6,250 L218.6,' + (tipY + 12) + ' L215,' + (tipY + 16) + ' L220,' + tipY + ' L225,' + (tipY + 16) + ' L221.4,' + (tipY + 12) + ' L221.4,250 Z' }));
-    hand.appendChild(s('path', { class: 'needle', d: 'M216,244 L224,244 L222.5,262 L217.5,262 Z' }));
-    svg.appendChild(hand);
-    svg.appendChild(s('circle', { class: 'pin', cx: C, cy: C, r: 9 }));
-    svg.appendChild(s('circle', { cx: C, cy: C, r: 3, fill: 'var(--night)' }));
-    svg.appendChild(s('text', { class: 'caption', x: C, y: C + 62, 'text-anchor': 'middle' }, '30 days'));
+    var top = polar(R0 + RMAX + 30, 0);
+    svg.appendChild(s('text', { class: 'now', x: top[0], y: top[1] + 4, 'text-anchor': 'middle' }, 'TODAY'));
+    svg.appendChild(s('line', { class: 'sweep', x1: C, y1: C, x2: C, y2: C - R0 - RMAX - 6 }));
+    svg.appendChild(s('circle', { class: 'pinring', cx: C, cy: C, r: 58 }));
+    ring.hand = s('g', { class: 'hand' });
+    ring.hand.appendChild(s('line', { class: 'needle', x1: C, y1: C - 62, x2: C, y2: C - R0 + 18 }));
+    ring.hand.appendChild(s('circle', { class: 'pin', cx: C, cy: C - R0 + 18, r: 2.5 }));
+    svg.appendChild(ring.hand);
+    ring.ro = [s('text', { class: 'ro1', x: C, y: C - 18, 'text-anchor': 'middle' }), s('text', { class: 'ro2', x: C, y: C + 6, 'text-anchor': 'middle' }), s('text', { class: 'ro3', x: C, y: C + 24, 'text-anchor': 'middle' })];
+    ring.ro.forEach(function (t) { svg.appendChild(t); });
+    ringShow(null);
   }
 
-  /* ---------------------------------------------------------------- single-series bars */
+  /* ---------------------------------------------------------------- 05: daily cost bars */
   function bars(rows, opt, host) {
-    var W = Math.max(280, Math.round(host.clientWidth || 600)), H = 132, padB = 22, padT = 18, G = 48;
+    var W = Math.max(300, Math.round(host.clientWidth || 600)), H = 168, padB = 24, padT = 24, G = 54;
     var max = Math.max.apply(null, rows.map(function (r) { return r.v; }).concat([opt.floor || 0])) || 1;
+    var plotH = H - padB - padT;
     var svg = s('svg', { class: 'bars', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': opt.label });
-    svg.appendChild(s('text', { x: G - 8, y: padT + 4, 'text-anchor': 'end' }, opt.fmt(max)));
-    svg.appendChild(s('line', { class: 'base', x1: G, x2: W, y1: padT, y2: padT, 'stroke-dasharray': '2 4' }));
-    var bw = (W - G) / rows.length, gap = Math.max(2, bw - Math.min(14, bw * 0.55));   // thin bars, generous air
-    rows.forEach(function (r) {
-      var i = rows.indexOf(r);
-      var hh = Math.max(r.v > 0 ? 2 : 0, Math.round((H - padB - padT) * r.v / max));
-      var x = G + i * bw + gap / 2, w = Math.max(1, bw - gap), y = H - padB - hh, rr = Math.min(2.5, w / 2, hh);
+    [1, 0.5].forEach(function (f) {                                     // two quiet gridlines, labelled
+      var y = (padT + plotH * (1 - f)).toFixed(1);
+      svg.appendChild(s('line', { class: 'grid', x1: G, x2: W, y1: y, y2: y }));
+      svg.appendChild(s('text', { x: G - 10, y: +y + 3.5, 'text-anchor': 'end' }, opt.fmt(max * f)));
+    });
+    svg.appendChild(s('text', { x: G - 10, y: H - padB + 3.5, 'text-anchor': 'end' }, opt.fmt(0)));
+    var bw = (W - G) / rows.length, w = Math.max(1.5, Math.min(6, bw * 0.5));
+    var last = rows.length - 1;
+    if (firstPaint && !reduce) svg.classList.add('grow');
+    /* crosshair: a guide from the bar to the axis, with the value on the axis */
+    var xh = s('g', { class: 'xh' }), xv = s('line', { y1: padT, y2: H - padB }), xhz = s('line', { x1: G, x2: G });
+    var xbg = s('rect', { x: 0, width: G - 4, height: 15 }), xt = s('text', { x: G - 10, 'text-anchor': 'end' });
+    [xv, xhz, xbg, xt].forEach(function (e) { xh.appendChild(e); });
+    rows.forEach(function (r, i) {
+      var hh = Math.max(r.v > 0 ? 1.5 : 0, plotH * r.v / max);
+      var x = G + i * bw + (bw - w) / 2, y = H - padB - hh;
       var hit = s('rect', { class: 'hit', x: (G + i * bw).toFixed(2), y: 0, width: bw.toFixed(2), height: H, tabindex: 0, 'aria-label': opt.tip(r).join(', ') });
-      var bar = s('path', { class: 'bar', d: hh ? 'M' + x.toFixed(2) + ',' + (H - padB) + 'V' + (y + rr) + 'Q' + x.toFixed(2) + ',' + y + ' ' + (x + rr).toFixed(2) + ',' + y + 'H' + (x + w - rr).toFixed(2) + 'Q' + (x + w).toFixed(2) + ',' + y + ' ' + (x + w).toFixed(2) + ',' + (y + rr) + 'V' + (H - padB) + 'Z' : 'M0,0' });
+      var bar = s('rect', { class: 'bar' + (i === last ? ' now' : ''), x: x.toFixed(2), y: y.toFixed(2), width: w.toFixed(2), height: hh.toFixed(2) });
+      bar.style.transitionDelay = (i * 14) + 'ms';
       svg.appendChild(hit); svg.appendChild(bar);
       hover(hit, opt.tip(r));
+      var on = function () {
+        var cx = (x + w / 2).toFixed(2);
+        xv.setAttribute('x1', cx); xv.setAttribute('x2', cx); xv.setAttribute('y1', y.toFixed(2));
+        xhz.setAttribute('x2', cx); xhz.setAttribute('y1', y.toFixed(2)); xhz.setAttribute('y2', y.toFixed(2));
+        xbg.setAttribute('y', (y - 7.5).toFixed(2)); xt.setAttribute('y', (y + 3.5).toFixed(2)); xt.textContent = opt.fmt(r.v);
+        xh.classList.add('on');
+      };
+      hit.addEventListener('mouseenter', on); hit.addEventListener('focus', on);
+      hit.addEventListener('mouseleave', function () { xh.classList.remove('on'); });
+      hit.addEventListener('blur', function () { xh.classList.remove('on'); });
+      if (i === last) svg.appendChild(s('text', { class: 'now', x: (x + w / 2).toFixed(2), y: (y - 7).toFixed(2), 'text-anchor': i > 2 ? 'end' : 'middle' }, r.today ? 'TODAY' : 'LATEST'));
+      var lab = i === 0 || i === last || (i % 7 === 0 && last - i > 3);
+      if (lab) svg.appendChild(s('text', { x: (x + w / 2).toFixed(2), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === last ? 'end' : 'middle', class: i === last ? 'now' : '' }, r.label.toUpperCase()));
     });
-    svg.appendChild(s('line', { class: 'base', x1: G, x2: W, y1: H - padB, y2: H - padB }));
-    svg.appendChild(s('text', { x: G, y: H - 4 }, rows[0].label));
-    svg.appendChild(s('text', { x: W, y: H - 4, 'text-anchor': 'end' }, rows[rows.length - 1].label));
+    svg.appendChild(s('line', { class: 'base', x1: G, x2: W, y1: H - padB + .5, y2: H - padB + .5 }));
+    svg.appendChild(xh);
+    if (svg.classList.contains('grow')) setTimeout(function () { onSeen(svg, function () { svg.classList.add('grown'); }); }, 0);
     return svg;
   }
 
   /* ---------------------------------------------------------------- render */
   function render(d) {
+    lastISO = d.generated_at;
     var stale = (Date.now() - Date.parse(d.generated_at)) / 3600000 > STALE_HOURS;
     var st = stale ? 'unknown' : (d.overall && d.overall.state) || 'unknown';
     var HEAD = { operational: "Roo's awake.", degraded: "Roo's groggy.", unknown: 'Roo might be asleep.' };
-    $('state').className = 'lamp ' + st;
-    $('state').setAttribute('aria-label', st === 'operational' ? 'all working' : st === 'degraded' ? 'something is wrong' : 'unknown');
+    var BADGE = { operational: '[OPERATIONAL]', degraded: '[DEGRADED]', unknown: '[UNKNOWN]' };
+    $('state').className = 'badge ' + st;
+    $('state').textContent = BADGE[st];
     $('stateText').textContent = HEAD[st];
-    $('updated').textContent = 'Checked ' + ago(d.generated_at) + '.' + (stale ? '' : ' Next check around ' + clockTime(Date.parse(d.generated_at) + 3600000) + '.');
+    curState = st;
+    genAt = Date.parse(d.generated_at);
+    paintMeta();
+    var sn = $('staleNote');
     if (stale) {
-      $('staleNote').hidden = false;
-      $('staleNote').textContent = 'These numbers are ' + ago(d.generated_at).replace(' ago', '') + ' old. The check normally runs every hour, so the publisher has probably stopped. The app itself may still be fine.';
-    } else $('staleNote').hidden = true;
-    var LINES = {
+      sn.hidden = false;
+      sn.replaceChildren(h('span', { class: 'tag', text: '[STALE]' }), h('div', null,
+        h('p', { text: 'These numbers are ' + ago(d.generated_at).replace(' ago', '') + ' old. The check normally runs every hour, so the publisher has probably stopped. The app itself may still be fine.' }),
+        h('p', { class: 'ts', text: 'Last check: ' + stamp(d.generated_at) })));
+    } else sn.hidden = true;
+    LINES = {
       operational: ["Awake, alert, and judging your to-do list.", "Nothing's broken. Don't get used to it.", "All good, mate. Go do your actual work."],
       degraded: ["Bit of a wobble. I'm on it. Probably.", "Something's crook. Not my fault, obviously."],
       unknown: ["Me publisher's gone walkabout. Back soon, hopefully."]
     };
     var pool = LINES[st];
-    if (firstPaint) $('rooLine').textContent = pool[Math.floor(Math.random() * pool.length)];
+    if (firstPaint) { rooIdx = Math.floor(Math.random() * pool.length); $('rooLine').textContent = pool[rooIdx]; }
 
-    /* the answer, in words */
-    var api = d.api || {};
+    /* 01: the answer, in words, then the findings */
+    var api = d.api || {}, fd = $('findings');
     var said = [];
     if (failed(api)) said.push("The traffic numbers didn't come through on the last check.");
     else {
@@ -445,29 +784,42 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
       }
     }
     $('summary').textContent = said.join(' ');
-
-    /* the dial + the week */
-    var wk = $('weekLedger'), t = $('dayTable');
-    if (failed(api)) { $('dial').replaceChildren(); missing(wk, 'The traffic numbers'); t.replaceChildren(); }
+    if (failed(api)) fd.hidden = true;
     else {
+      fd.hidden = false;
+      cells(fd, [
+        ['Requests answered', num(api.window_24h.requests), 'last 24 hours'],
+        ['Failures on our side', num(api.window_24h.errors_5xx), 'server errors', api.window_24h.errors_5xx > 0],
+        ['Half within', ms(api.window_24h.latency_p50_ms), 'p50 latency'],
+        ['19 in 20 within', ms(api.window_24h.latency_p95_ms), 'p95 latency']
+      ]);
+    }
+
+    /* 02: the ring + the week */
+    var wk = $('weekLedger'), t = $('dayTable');
+    if (failed(api)) { $('dial').replaceChildren(); $('uptime').hidden = true; missing(wk, 'The traffic numbers'); t.replaceChildren(); }
+    else {
+      $('uptime').hidden = false;
       var days = api.daily || [];
       drawDial(days);
       var a7 = api.window_7d;
-      ledger(wk, [
+      cells(wk, [
         ['Requests answered', num(a7.requests)],
         ['Server errors', num(a7.errors_5xx), 'failures on our side', a7.errors_5xx > 0],
         ['Turned away on purpose', num(a7.errors_4xx), 'bans, limits and bad input'],
         ['Available', a7.availability == null ? 'no traffic' : pctTxt(a7.availability)]
       ]);
-      t.replaceChildren(h('tr', null, h('th', { text: 'Day' }), h('th', { class: 'n', text: 'Requests' }), h('th', { class: 'n', text: 'Server errors' }), h('th', { class: 'n', text: 'Turned away' }), h('th', { class: 'n', text: 'Available' })));
+      var tb = h('tbody');
+      t.replaceChildren(thead([['Day'], ['Requests', 'n'], ['Server errors', 'n'], ['Turned away', 'n'], ['Available', 'n']]), tb);
       days.slice().reverse().forEach(function (dd) {
-        t.appendChild(h('tr', null, h('td', { text: dayLabel(dd.date, true) }), h('td', { class: 'n', text: num(dd.requests) }), h('td', { class: 'n', text: num(dd.errors_5xx) }), h('td', { class: 'n', text: num(dd.errors_4xx) }), h('td', { class: 'n', text: dd.availability == null ? '–' : pctTxt(dd.availability) })));
+        tb.appendChild(h('tr', null, h('td', { text: dayLabel(dd.date, true) }), h('td', { class: 'n', text: num(dd.requests) }), h('td', { class: 'n', text: num(dd.errors_5xx) }), h('td', { class: 'n', text: num(dd.errors_4xx) }), h('td', { class: 'n', text: dd.availability == null ? '–' : pctTxt(dd.availability) })));
       });
     }
 
-    /* alarms */
+    /* 03: alarms */
     var al = d.alarms || {}, ruler = $('late');
     ruler.replaceChildren();
+    ruler.hidden = $('lateText').hidden = failed(al);
     if (failed(al)) { $('lateText').textContent = ''; missing($('alarmLedger'), 'The alarm log'); }
     else {
       var SCALE = 120;
@@ -477,13 +829,16 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
       });
       if (al.rung) {
         [['p50', al.lateness_p50_s, 'half by ' + secs(al.lateness_p50_s)], ['p95', al.lateness_p95_s, '19 in 20 by ' + secs(al.lateness_p95_s)]].forEach(function (m) {
-          ruler.appendChild(h('div', { class: 'pin ' + m[0], style: 'left:' + Math.min(100, m[1] / SCALE * 100) + '%' }, h('span', { text: m[2] }), h('i')));
+          var at = Math.min(100, m[1] / SCALE * 100);
+          var pinEl = h('div', { class: 'pin ' + m[0] + (at > 82 ? ' edge-r' : at < 8 ? ' edge-l' : ''), style: 'left:' + (firstPaint && !reduce ? 0 : at) + '%' }, h('span', { text: m[2] }), h('i'));
+          ruler.appendChild(pinEl);
+          if (firstPaint && !reduce) setTimeout(function () { onSeen(ruler, function () { pinEl.style.left = at + '%'; }); }, 0);
         });
         $('lateText').textContent = 'Of the ' + num(al.rung) + ' alarms that rang in an open tab this week, ' + pctTxt(al.within_60s, 1) + ' rang within a minute of their time. Half were done in ' + secs(al.lateness_p50_s) + ', nineteen in twenty in ' + secs(al.lateness_p95_s) + '.';
       } else {
         $('lateText').textContent = 'No alarm rang in an open tab this week. Either a quiet week, or everyone closed the tab and let the sweeper do it.';
       }
-      ledger($('alarmLedger'), [
+      cells($('alarmLedger'), [
         ['Rang in an open tab', num(al.rung)],
         ['Caught by the sweeper', num(al.caught_by_sweeper), 'the tab was closed, so a push went out'],
         ['Reminder emails sent', num(al.emails_sent), 'to signed-in users who were away'],
@@ -491,22 +846,25 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
       ]);
     }
 
-    /* functions */
+    /* 04: functions */
     var ft = $('fnTable');
     if (failed(d.functions)) missing(ft, 'The function numbers');
     else {
-      ft.replaceChildren(h('tr', null, h('th', { text: 'Function' }), h('th', { class: 'n', text: 'Runs' }), h('th', { class: 'n', text: 'Errors' }), h('th', { class: 'n thr', text: 'Throttled' }), h('th', { class: 'n', text: 'Slowest' })));
+      var maxRuns = Math.max.apply(null, d.functions.map(function (f) { return f.invocations_7d || 0; }).concat([1]));
+      var fb = h('tbody');
+      ft.replaceChildren(thead([['Function'], ['Description'], ['Runs', 'n'], ['Errors', 'n'], ['Throttled', 'n'], ['Slowest (p95)', 'n']]), fb);
       d.functions.forEach(function (f) {
-        ft.appendChild(h('tr', null,
-          h('td', null, h('span', { class: 'fn', text: f.name }), f.role ? h('span', { class: 'what', text: f.role }) : null),
-          h('td', { class: 'n', text: num(f.invocations_7d) }),
-          h('td', { class: 'n' + (f.errors_7d ? ' warn' : ''), text: f.errors_7d ? num(f.errors_7d) + ' errors' : '0' }),
-          h('td', { class: 'n thr', text: num(f.throttles_7d) }),
-          h('td', { class: 'n', text: ms(f.duration_p95_ms_7d) })));
+        fb.appendChild(h('tr', null,
+          h('th', { scope: 'row', text: f.name }),
+          h('td', { class: 'what', text: f.role || '–' }),
+          h('td', { class: 'n', 'data-label': 'Runs' }, inlineBar((f.invocations_7d || 0) / maxRuns), h('span', { text: num(f.invocations_7d) })),
+          h('td', { class: 'n' + (f.errors_7d ? ' warn' : ''), 'data-label': 'Errors', text: f.errors_7d ? num(f.errors_7d) + ' errors' : '0' }),
+          h('td', { class: 'n', 'data-label': 'Throttled', text: num(f.throttles_7d) }),
+          h('td', { class: 'n', 'data-label': 'Slowest (p95)', text: ms(f.duration_p95_ms_7d) })));
       });
     }
 
-    /* cost */
+    /* 05: cost */
     var c = d.cost || {};
     if (failed(c)) {
       $('costBig').textContent = '–'; $('costLine').textContent = '';
@@ -516,75 +874,133 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 
       $('costLine').textContent = 'spent so far in ' + monthName(c.month) + '. ' + (c.last_month ? monthName(c.last_month.month) + ' came to ' + money(c.last_month.total, c.currency) + '.' : '');
       $('costScope').textContent = 'That is the whole AWS account, which also runs a couple of small side projects. Usage charges before credits, tax not included. The bill is asked for once a day, last at ' +
         new Date(c.updated_at).toLocaleString('en-AU', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }) + '.';
-      var cd = c.daily || [], cc = $('costChart');
+      var cd = c.daily || [], cc = $('costChart'), todayUTC = new Date().toISOString().slice(0, 10);
       cc.replaceChildren();
       if (cd.length) {
         cc.appendChild(h('div', { class: 'chart-label', text: 'Each day of ' + monthName(c.month) }));
-        cc.appendChild(bars(cd.map(function (x) { return { v: x.amount, label: dayLabel(x.date), d: x }; }), {
+        cc.appendChild(bars(cd.map(function (x) { return { v: x.amount, label: dayLabel(x.date), d: x, today: x.date === todayUTC }; }), {
           label: 'AWS usage cost per day this month', floor: 0.05, fmt: function (v) { return money(v, c.currency); },
           tip: function (r) { return [dayLabel(r.d.date, true), money(r.d.amount, c.currency)]; }
         }, cc));
-        var tt = $('costTable'); tt.replaceChildren(h('tr', null, h('th', { text: 'Day (UTC)' }), h('th', { class: 'n', text: 'Cost' })));
-        cd.slice().reverse().forEach(function (x) { tt.appendChild(h('tr', null, h('td', { text: dayLabel(x.date, true) }), h('td', { class: 'n', text: money(x.amount, c.currency) }))); });
+        var tt = $('costTable'), tb2 = h('tbody');
+        tt.replaceChildren(thead([['Day (UTC)'], ['Cost', 'n']]), tb2);
+        cd.slice().reverse().forEach(function (x) { tb2.appendChild(h('tr', null, h('td', { text: dayLabel(x.date, true) }), h('td', { class: 'n', text: money(x.amount, c.currency) }))); });
       }
-      var list = c.services || [];
-      if (!list.length) $('svc').replaceChildren(h('p', { class: 'missing', text: 'Nothing charged yet this month. The free tier is doing its job.' }));
-      else ledger($('svc'), list.map(function (x) { return [x.name.replace(/^(Amazon|AWS) /, ''), money(x.amount, c.currency)]; }));
+      var list = c.services || [], sv = $('svc');
+      if (!list.length) sv.replaceChildren(h('caption', { class: 'empty', text: 'Nothing charged yet this month. The free tier is doing its job.' }));
+      else {
+        var maxS = Math.max.apply(null, list.map(function (x) { return x.amount; }).concat([0.0001]));
+        var sb = h('tbody');
+        sv.replaceChildren(thead([['Service'], [''], ['Cost', 'n']]), sb);
+        list.forEach(function (x) {
+          sb.appendChild(h('tr', null, h('th', { scope: 'row', text: x.name.replace(/^(Amazon|AWS) /, '') }), h('td', { class: 'ibc' }, inlineBar(x.amount / maxS)), h('td', { class: 'n', text: money(x.amount, c.currency) })));
+        });
+      }
     }
 
-    var miss = d.sections_failed && d.sections_failed.length ? ' The last check couldn’t read: ' + d.sections_failed.join(', ') + '.' : '';
-    $('schemaNote').textContent = 'Data format v' + d.schema + '.' + miss;
+    var miss = d.sections_failed && d.sections_failed.length ? ' | The last check couldn’t read: ' + d.sections_failed.join(', ') + '.' : '';
+    $('schemaNote').textContent = 'Last updated ' + stamp(d.generated_at) + ' | Data format v' + d.schema + miss;
     firstPaint = false;
   }
 
+  /* the metadata strip is live: minutes since the check, and a countdown to the next one */
+  function mmss(ms) { var t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+  function paintMeta() {
+    if (genAt == null) return;
+    var stale = (Date.now() - genAt) / 3600000 > STALE_HOURS, next = genAt + 3600000, left = next - Date.now();
+    $('updated').replaceChildren(
+      h('span', null, 'Last checked: ', h('b', { text: agoShort(new Date(genAt).toISOString()) })),
+      h('span', null, 'Next check: ', h('b', { text: stale ? 'overdue' : '~' + clockTime(next) + (left > 0 ? ' (in ' + mmss(left) + ')' : ' (due now)') })),
+      h('span', null, 'Window: ', h('b', { text: '24h / 7d / 30d' })));
+    /* a couple of minutes after the hourly check should have landed, quietly fetch the new file */
+    if (!sampleMode && !stale && left < -120000 && Date.now() - lastFetch > 60000 && !document.hidden) load(true);
+  }
+  setInterval(paintMeta, 1000);
+
+  var LINES = null;
+  var POKES = ["Oi. Hands off the merch.", "Poke me again and I'm billing ya.", "Mate, I'm on the clock.", "That tickles. Stop it.", "Numbers are up there, champ, not on me."];
+  $('rooBtn').addEventListener('click', function () {
+    var pool = (LINES && LINES[curState] ? LINES[curState] : []).concat(POKES), el = $('rooLine');
+    rooIdx = (rooIdx + 1) % pool.length;
+    el.classList.add('swap');
+    setTimeout(function () { el.textContent = pool[rooIdx]; el.classList.remove('swap'); }, reduce ? 0 : 120);
+  });
+
+  /* section index in the sticky strip follows the scroll */
+  (function () {
+    if (!('IntersectionObserver' in window)) return;
+    var links = [].slice.call(document.querySelectorAll('#toc a'));
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        links.forEach(function (a) { var on = a.getAttribute('href') === '#' + e.target.id; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+      });
+    }, { rootMargin: '-35% 0px -60% 0px' });
+    document.querySelectorAll('main > section').forEach(function (sec) { io.observe(sec); });
+  })();
+
+  /* method: each step lights its part of the pipeline; the whole run traces once when it scrolls in */
+  (function () {
+    var pre = $('pipeline'), steps = [].slice.call(document.querySelectorAll('ol.flow li')), tracing = null, touched = false;
+    function light(n) {
+      pre.classList.toggle('focus', n != null);
+      pre.querySelectorAll('[data-s]').forEach(function (x) { x.classList.toggle('lit', x.getAttribute('data-s') === String(n)); });
+      steps.forEach(function (li) { li.classList.toggle('lit', li.getAttribute('data-s') === String(n)); });
+    }
+    steps.forEach(function (li) {
+      var n = li.getAttribute('data-s');
+      ['mouseenter', 'focus'].forEach(function (ev) { li.addEventListener(ev, function () { touched = true; clearTimeout(tracing); tracing = null; light(n); }); });
+      ['mouseleave', 'blur'].forEach(function (ev) { li.addEventListener(ev, function () { light(null); }); });
+    });
+    if (reduce) return;
+    onSeen(pre, function () {
+      var k = 1;
+      if (touched) return;                                              // the reader got there first
+      (function next() {
+        if (touched) return;
+        if (k > 5) { tracing = setTimeout(function () { light(null); }, 500); return; }
+        light(k++); tracing = setTimeout(next, 420);
+      })();
+    });
+  })();
+
   function fail() {
-    $('state').className = 'lamp unknown';
+    lastISO = null;
+    $('state').className = 'badge unknown';
+    $('state').textContent = '[NO DATA]';
     $('stateText').textContent = 'No readings yet.';
     $('summary').textContent = "The status file hasn't been written yet, or it couldn't be loaded. The check runs every hour.";
-    $('updated').textContent = '';
+    genAt = null;
+    $('updated').replaceChildren(h('span', null, 'Last checked: ', h('b', { text: 'never' })), h('span', null, 'Window: ', h('b', { text: '24h / 7d / 30d' })));
     $('rooLine').textContent = "Nothin' to show ya yet. Come back after smoko.";
+    $('findings').hidden = true; $('uptime').hidden = true; $('late').hidden = true;
     missing($('weekLedger'), 'The traffic numbers'); missing($('alarmLedger'), 'The alarm log');
     missing($('fnTable'), 'The function numbers'); missing($('svc'), 'The bill');
-  }
-
-  /* ?sample: a built-in example, clearly labelled, for previews before the Lambda exists */
-  function sample() {
-    var now = Date.now(), days = [], cd = [];
-    for (var i = 29; i >= 0; i--) {
-      var dt = new Date(now - i * 864e5).toISOString().slice(0, 10), rq = 40 + Math.round(60 * Math.abs(Math.sin(i * 1.7)));
-      var e5 = i === 11 ? 2 : 0, rqx = i === 20 ? 0 : rq;
-      days.push({ date: dt, requests: rqx, errors_5xx: rqx ? e5 : 0, errors_4xx: i % 5, availability: rqx ? (rq - e5) / rq : null });
-    }
-    days[26].requests = 200; days[26].errors_5xx = 1; days[26].availability = 0.995;   // one wobbly day for the preview
-    var start = new Date(); start.setUTCDate(1);
-    for (var t = new Date(start); t <= new Date(); t.setUTCDate(t.getUTCDate() + 1)) cd.push({ date: t.toISOString().slice(0, 10), amount: Math.round((0.01 + Math.abs(Math.sin(t.getUTCDate())) * 0.06) * 100) / 100 });
-    return {
-      schema: 1, generated_at: new Date(now - 17 * 60000).toISOString(), overall: { state: 'operational', reasons: [] }, sections_failed: [],
-      api: { window_24h: { requests: 427, errors_5xx: 0, errors_4xx: 3, availability: 1, latency_p50_ms: 61, latency_p95_ms: 94 },
-             window_7d: { requests: 1749, errors_5xx: 0, errors_4xx: 5, availability: 1 }, daily: days },
-      functions: [
-        { name: 'deminh17', role: 'Reads your reminder (Bedrock), checks limits and bans, saves it', invocations_7d: 51, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 2810 },
-        { name: 'CheckReminder', role: "Answers the page's poll and rings due reminders", invocations_7d: 1616, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 96 },
-        { name: 'PendingSweeper', role: 'Every minute: catches reminders nobody was around to hear', invocations_7d: 10079, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: 410 },
-        { name: 'remindyoubro-push-sender', role: 'Sends the Web Push notification', invocations_7d: 0, errors_7d: 0, throttles_7d: 0, duration_p95_ms_7d: null }],
-      alarms: { window_days: 7, rung: 58, lateness_p50_s: 21, lateness_p95_s: 49, within_60s: 0.983, expired: 3, caught_by_sweeper: 12, emails_sent: 4 },
-      cost: { updated_at: new Date(now - 5 * 3600000).toISOString(), scope: 'account', basis: 'usage', currency: 'USD', month: cd[0].date.slice(0, 7),
-              month_to_date: Math.round(cd.reduce(function (a, b) { return a + b.amount; }, 0) * 100) / 100, last_month: { month: '2026-11', total: 1.17 }, daily: cd,
-              services: [{ name: 'Amazon Bedrock', amount: 0.14 }, { name: 'Amazon CloudFront', amount: 0.06 }, { name: 'AWS Key Management Service', amount: 0.05 }, { name: 'Amazon CloudWatch', amount: 0.03 }, { name: 'Amazon Simple Storage Service', amount: 0.01 }] }
-    };
   }
 
   var last = null, rt = null;
   function paint(d) { last = d; render(d); }
   window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { if (last) paint(last); }, 200); });
 
-  if (qs.has('sample')) { $('sampleTag').hidden = false; paint(sample()); }
-  else {
-    fetch('status/status.json', { cache: 'no-cache' })
+  /* print: open the tables so the paper copy has the evidence */
+  var opened = [];
+  window.addEventListener('beforeprint', function () { opened = [].filter.call(document.querySelectorAll('details'), function (x) { return !x.open; }); opened.forEach(function (x) { x.open = true; }); });
+  window.addEventListener('afterprint', function () { opened.forEach(function (x) { x.open = false; }); });
+
+  var lastFetch = 0;
+  function load(quiet) {
+    lastFetch = Date.now();
+    return fetch('status/status.json', { cache: 'no-cache' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (d) { if (!d || d.schema !== 1 || !d.generated_at) throw new Error('schema'); paint(d); })
-      .catch(fail);
+      .then(function (d) {
+        if (!d || d.schema !== 1 || !d.generated_at) throw new Error('schema');
+        if (quiet && last && d.generated_at === last.generated_at) return;   // nothing new yet
+        paint(d);
+      })
+      .catch(function () { if (!quiet) fail(); });                       // a failed refresh keeps what is on screen
   }
+  if (qs.has('sample') && window.__statusSample) { sampleMode = true; $('sampleTag').hidden = false; paint(window.__statusSample()); }
+  else load(false);
   window.__status = { render: paint };   // used by tools/test_status.py
 })();
 </script>

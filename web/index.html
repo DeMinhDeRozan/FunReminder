@@ -873,8 +873,6 @@
         .ban-banner { grid-area: who; position: relative; display: none; min-width: 0; }
         body.is-banned .ban-banner { display: block; animation: banIn .4s var(--ease-out) both; }
         body.is-banned .who { display: none; }
-        body.is-banned .input-bar { opacity: .5; }
-        body.is-banned .input-bar input { cursor: not-allowed; }
         body.is-banned .chips { pointer-events: none; opacity: .35; }
         body.is-banned .familiar-bar { pointer-events: none; opacity: .35; }
         body.is-banned #hoopBtn { opacity: .5; }
@@ -2858,6 +2856,57 @@
         "Gate's locked for good. She'll be right, just not here."
     ];
 
+    /* While banned the box stays open, but nothing typed ever leaves the tab: Roo answers every message
+       himself, from these, with zero API calls. Rude on purpose, never slurs, never says what tripped the ban. */
+    const BAN_TALKBACK = [
+        "U tripping, mate.",
+        "You have cognitive problem?",
+        "You on high, lad?",
+        "You blind, champ? Big banner. Right up the top.",
+        "Mate. Read. The. Banner.",
+        "Ya cooked. Absolutely cooked.",
+        "You've lost the plot, haven't ya.",
+        "Typing harder won't unban ya, genius.",
+        "Nah. Still banned. Shocking, I know.",
+        "Are ya right? Ya don't look right.",
+        "Sit down, ya galah.",
+        "Talking to a wall, mate. A banned wall.",
+        "Off ya rocker, this one.",
+        "The sin bin's got no Wi-Fi, champ.",
+        "Is this how ya talk to everyone, or just kangaroos?",
+        "Not one word of that left this tab. Not one.",
+        "Who hurt ya, mate?",
+        "Bold of ya to keep going."
+    ];
+    /* after a few in a row Roo stops trying */
+    const BAN_SILENT = ["...", "…not reading that.", "k.", "*stares at ya*", "Mate."];
+    let banReplyCount = 0, banReplyLast = '';
+    function banUntilWords(b) {
+        if (!b || b.permanent) return null;
+        const d = new Date(b.until);
+        const h = d.getHours(), h12 = ((h + 11) % 12) + 1;
+        const t = h12 + ':' + String(d.getMinutes()).padStart(2, '0') + (h < 12 ? 'am' : 'pm');
+        const day = d.toDateString() === new Date().toDateString()
+            ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ';
+        return day + t;
+    }
+    function banReply() {
+        const n = banReplyCount++;
+        let pool = BAN_TALKBACK;
+        if (n % 5 === 3) {                                       // now and then: the actual clock
+            const w = banUntilWords(lastBanRecord);
+            const line = w ? "Still in the bin till " + w + ". Go touch grass, ya drongo."
+                           : "Banned for good, mate. Forever's a long time to keep typing.";
+            banReplyLast = line;
+            return line;
+        }
+        if (n >= 6 && Math.random() < 0.35) pool = BAN_SILENT;
+        let line, tries = 0;
+        do { line = pool[Math.floor(Math.random() * pool.length)]; } while (line === banReplyLast && ++tries < 8);
+        banReplyLast = line;
+        return line;
+    }
+
     /* Nine variants. Each one owns its layout, its art and its voice; `render` gets the chosen line and
        a `time(cls)` helper that drops the live countdown wherever that variant wants it. Inline SVG and
        emoji only, in the app's own theme (petrol / cream / brass, Big Shoulders + Be Vietnam Pro):
@@ -3208,25 +3257,21 @@
     function isBanLocked() { return document.body.classList.contains('is-banned'); }
     function banPlaceholder(b) {
         if (!b) return normalPlaceholder;
-        if (b.permanent) return 'Banned for good, mate.';
-        const d = new Date(b.until);
-        const h = d.getHours(), h12 = ((h + 11) % 12) + 1;
-        const t = h12 + ':' + String(d.getMinutes()).padStart(2, '0') + (h < 12 ? 'am' : 'pm');
-        const day = d.toDateString() === new Date().toDateString()
-            ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ';
-        return 'Sin bin till ' + day + t + ', mate.';
+        if (b.permanent) return 'Banned for good. Try me.';
+        return 'Sin bin till ' + banUntilWords(b) + '. Try me.';
     }
     function setBanLock(on, b) {
         const input = document.getElementById('userInput');
         const send  = document.getElementById('sendBtn');
         if (!input) return;
         if (normalPlaceholder === null) normalPlaceholder = input.placeholder;
-        input.disabled = on;
-        input.readOnly = on;                       // belt and braces: nothing can be typed or pasted
-        input.setAttribute('aria-disabled', on ? 'true' : 'false');
+        /* the box stays open while banned: whatever is typed gets a reply from Roo, never from the API
+           (handleSend -> banTalkBack, and talkToBot still refuses outright) */
+        input.disabled = false;
+        input.readOnly = false;
+        input.removeAttribute('aria-disabled');
         input.placeholder = on ? banPlaceholder(b) : normalPlaceholder;
-        if (on) { input.value = ''; input.blur(); }
-        if (send) { send.disabled = on || !input.value.trim(); send.setAttribute('aria-disabled', on ? 'true' : 'false'); }
+        if (send) { send.disabled = !input.value.trim(); send.removeAttribute('aria-disabled'); }
     }
 
     function clearBan() {
@@ -3345,6 +3390,8 @@
         get variant() { return lastBanVariant; },
         get rendered() { return banRendered; },
         cached: readBanRaw, fmt: fmtCountdown, apply: applyServerBan, tick: tickBan,
+        talkback: () => BAN_TALKBACK.slice(), silent: () => BAN_SILENT.slice(),
+        get replies() { return banReplyCount; },
         announced: () => banAnnounce ? banAnnounce.textContent : ''
     };
 
@@ -3452,8 +3499,26 @@
         }
     }
 
+    /* banned: show what they typed, a moment of "typing", then Roo's answer. Nothing is saved to history
+       and nothing goes over the network. */
+    function banTalkBack() {
+        const text = userInput.value.trim();
+        if (!text) return;
+        chips.style.display = 'none';
+        appendMessage(text, 'user', null, false);
+        userInput.value = '';
+        updateSendBtn();
+        const tid = 'bt-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+        appendMessage('', 'bot', tid, false, true);
+        setTimeout(() => {
+            const dots = document.getElementById(tid);
+            if (dots) dots.remove();
+            appendMessage(banReply(), 'bot', null, false);
+        }, 450 + Math.floor(Math.random() * 550));
+    }
+
     async function handleSend() {
-        if (isBanLocked()) return;
+        if (isBanLocked()) { banTalkBack(); return; }
         unlockSound();
         const text = userInput.value.trim();
         if (!text) return;
@@ -3466,7 +3531,7 @@
     }
 
     function updateSendBtn() {
-        if (sendBtn) sendBtn.disabled = isBanLocked() || !userInput.value.trim();
+        if (sendBtn) sendBtn.disabled = !userInput.value.trim();
     }
     userInput.addEventListener('input', updateSendBtn);
     updateSendBtn();
@@ -3679,8 +3744,7 @@
     }
 
     userInput.addEventListener('keydown', e => {
-        if (isBanLocked()) return;                 // banned: Enter does nothing at all
-        if (e.key === 'Enter') handleSend();
+        if (e.key === 'Enter') handleSend();       // banned: handleSend answers locally, see banTalkBack
     });
 
     
@@ -3823,8 +3887,7 @@
     };
     /* OK / Enter: load the ball instead of sending. Everything else about the composer is untouched. */
     window.handleSend = function () {
-        if (!on) return origSend();
-        if (isBanLocked()) return;
+        if (!on || isBanLocked()) return origSend();          // banned: Roo talks back, the ball stays empty
         if (armed) { setStatus('One ball at a time, mate. Shoot it, or hit Edit text.'); return; }
         const t = userInput.value.trim();
         if (!t) return;

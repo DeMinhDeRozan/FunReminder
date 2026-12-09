@@ -252,17 +252,46 @@ def test_variants(ctx):
 
 # ---------------------------------------------------------------- (b) zero POSTs
 def test_no_posts(ctx):
-    print('\n(b) while banned: 0 POST /reminder through EVERY send path, input disabled')
+    print('\n(b) while banned: 0 POST /reminder through EVERY send path; the box is open and Roo talks back')
     stub = Stub()
     stub.set_temp(1800)
     page = new_page(ctx, stub, hoop='on')
     goto(page)
     ck('banned and locked', page.evaluate('window.__ban.active') is True)
-    ck('input really disabled', page.get_attribute('#userInput', 'disabled') is not None)
-    ck('input is readOnly as well', page.evaluate("document.getElementById('userInput').readOnly") is True)
-    ck('send button disabled', page.get_attribute('#sendBtn', 'disabled') is not None)
+    ck('input is open while banned (not disabled)', page.get_attribute('#userInput', 'disabled') is None)
+    ck('input is not readOnly', page.evaluate("document.getElementById('userInput').readOnly") is False)
+    ck('send button disabled while the box is empty', page.get_attribute('#sendBtn', 'disabled') is not None)
     ph = page.get_attribute('#userInput', 'placeholder')
-    ck('placeholder names the unban time: %r' % ph, bool(re.match(r'Sin bin till (\w{3} )?\d{1,2}:\d{2}[ap]m, mate\.$', ph)), ph)
+    ck('placeholder names the unban time: %r' % ph, bool(re.match(r'Sin bin till (\w{3} )?\d{1,2}:\d{2}[ap]m\. Try me\.$', ph)), ph)
+
+    # talk-back: type, send, Roo answers from the local pool, nothing posted, nothing saved
+    pool = set(page.evaluate('window.__ban.talkback()')) | set(page.evaluate('window.__ban.silent()'))
+    hist_before = page.evaluate("JSON.stringify(Object.keys(localStorage).filter(k => k.indexOf('hist') >= 0).map(k => localStorage.getItem(k)))")
+    bots_before = page.locator('.message.bot, .msg.bot, [class*=bot]').count()
+    page.fill('#userInput', 'remind me to drink water at 5pm')
+    ck('send button enabled once something is typed', page.get_attribute('#sendBtn', 'disabled') is None)
+    page.press('#userInput', 'Enter')
+    page.wait_for_timeout(1300)
+    last = page.evaluate('''() => { const t = [...document.querySelectorAll('#chatBox *')].filter(e => e.children.length === 0 && e.textContent.trim())
+                                       .map(e => e.textContent.trim()); return t.slice(-8); }''')
+    ck('the typed message shows in the chat', any('drink water at 5pm' in x for x in last), last)
+    ck('Roo answered with a line from the ban pool', any(x in pool or x.startswith('Still in the bin till') for x in last), last)
+    ck('the box was cleared after sending', page.input_value('#userInput') == '')
+    for i in range(9):
+        page.fill('#userInput', 'msg %d' % i)
+        page.click('#sendBtn')
+    page.wait_for_timeout(1500)
+    ck('ten messages -> ten answers (%d)' % page.evaluate('window.__ban.replies'), page.evaluate('window.__ban.replies') == 10)
+    ck('no typing dots left behind', page.locator('[id^="bt-"]').count() == 0)
+    texts = page.evaluate('''() => [...document.querySelectorAll('#chatBox *')].filter(e => e.children.length === 0 && e.textContent.trim())
+                                       .map(e => e.textContent.trim())''')
+    answers = [x for x in texts if x in pool or x.startswith('Still in the bin till')]
+    ck('answers come from the pool (%d seen)' % len(answers), len(answers) >= 10, texts[-6:])
+    ck('the clock line names the unban time', any(re.match(r'Still in the bin till (\w{3} )?\d{1,2}:\d{2}[ap]m\.', x) for x in answers), answers)
+    ck('never the same answer twice in a row', all(a != b for a, b in zip(answers, answers[1:])), answers)
+    hist_after = page.evaluate("JSON.stringify(Object.keys(localStorage).filter(k => k.indexOf('hist') >= 0).map(k => localStorage.getItem(k)))")
+    ck('banned chatter is not saved to history', hist_after == hist_before)
+    ck('talk-back sent 0 POST /reminder', len(stub.prompts) == 0, stub.prompts)
     ck('court is forced on while banned', page.evaluate("document.body.classList.contains('hoop-on')"))
     ck('free play is on', page.evaluate('window.__hoop.free') is True)
     ck('mate_hoop_mode was NOT rewritten during the ban',
@@ -619,7 +648,7 @@ def test_skew(ctx):
        page.get_attribute('#banCard', 'class') == v_before
        and page.inner_text('#banCard .ban-line') == line_before,
        (v_before, page.get_attribute('#banCard', 'class')))
-    ck('still locked, still in free play', page.get_attribute('#userInput', 'disabled') is not None
+    ck('still banned, still in free play', page.evaluate('window.__ban.active') is True
        and page.evaluate('window.__hoop.free') is True)
     calls = stub.ban_calls
     page.wait_for_timeout(3000)
@@ -650,7 +679,11 @@ def test_skew(ctx):
     clock = p3.inner_text('#banTime')
     ck('permanent ban shows a static "no parole" clock, not 0m 00s: %r' % clock,
        clock and not re.match(r'^\d', clock), clock)
-    ck('permanent placeholder', p3.get_attribute('#userInput', 'placeholder') == 'Banned for good, mate.')
+    ck('permanent placeholder', p3.get_attribute('#userInput', 'placeholder') == 'Banned for good. Try me.')
+    p3.fill('#userInput', 'let me out')
+    p3.press('#userInput', 'Enter')
+    p3.wait_for_timeout(1300)
+    ck('permanent ban: Roo still talks back, 0 POST', p3.evaluate('window.__ban.replies') == 1 and len(stub3.prompts) == 0)
     ck('permanent ban still gives free play', p3.evaluate('window.__hoop.free') is True)
     p3.close()
 

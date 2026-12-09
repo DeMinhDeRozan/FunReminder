@@ -65,8 +65,9 @@ def serve():
     return httpd
 
 
-def open_page(browser, payload, query='', size=(1280, 900), status=200):
-    ctx = browser.new_context(viewport={'width': size[0], 'height': size[1]}, service_workers='block')
+def open_page(browser, payload, query='', size=(1280, 900), status=200, motion='reduce'):
+    # most checks read final values, so they run with reduced motion (no count-up); (l) checks the motion itself
+    ctx = browser.new_context(viewport={'width': size[0], 'height': size[1]}, service_workers='block', reduced_motion=motion)
     page = ctx.new_page()
     errors, missing = [], []
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
@@ -100,10 +101,12 @@ def main():
         # (a) normal live data
         ctx, page, errors, missing = open_page(b, doc())
         T = lambda sel: page.locator(sel).inner_text()
-        check('lamp says operational', page.locator('#state').get_attribute('class') == 'lamp operational')
-        check('lamp has words for screen readers', page.locator('#state').get_attribute('aria-label') == 'all working')
+        check('badge says operational', page.locator('#state').get_attribute('class') == 'badge operational')
+        check('badge is a word, not only a colour', T('#state') == '[OPERATIONAL]', T('#state'))
+        check('findings: 4 cells from the 24h window', page.locator('#findings > div').count() == 4 and '120' in T('#findings') and '410 ms' in T('#findings') and '3.0 s' in T('#findings'), T('#findings'))
         check('headline', T('#stateText') == "Roo's awake.", T('#stateText'))
-        check('checked time + next check', 'Checked 20 minutes ago.' in T('#updated') and 'Next check around' in T('#updated'), T('#updated'))
+        up = T('#updated')
+        check('metadata strip', 'Last checked: 20 min ago' in up and 'Next check: ~' in up and 'Window: 24h / 7d / 30d' in up, up)
         check('stale note hidden', page.locator('#staleNote').is_hidden())
         sm = T('#summary')
         check('summary in plain words', '120 requests' in sm and 'none of them failed' in sm and '410 ms' in sm and '3.0 s' in sm, sm)
@@ -118,13 +121,26 @@ def main():
         check('mark length follows requests (79 > 51)', lens[0] > lens[28], (lens[0], lens[28]))
         x_today = page.evaluate('[...document.querySelectorAll("#dial g.day line.tick")].pop().x1.baseVal.value')
         check("today sits at twelve o'clock", abs(x_today - 220) < 0.01, x_today)
-        check('date labels on the dial', page.locator('#dial text.num').count() == 5 and page.locator('#dial text.now').text_content() == 'today')
+        check('date labels on the dial', page.locator('#dial text.num').count() == 5 and page.locator('#dial text.now').text_content() == 'TODAY')
+        ro = lambda: ' | '.join(page.locator('#dial text.ro%d' % k).text_content() for k in (1, 2, 3))
+        check('ring readout starts on the whole window', ro().startswith('30 DAYS |') and 'REQ' in ro(), ro())
         page.locator('#dial g.day').nth(19).hover()
         page.wait_for_timeout(150)
-        tip = page.locator('#tip')
-        check('day tooltip shows numbers', 'on' in (tip.get_attribute('class') or '') and 'server errors' in tip.inner_text(), tip.inner_text())
+        check('pointing at a day reads it out in the middle', 'ERR' in ro() and '%' in ro() and ro() != '', ro())
+        check('the needle swings to that day', 'rotate(-120deg)' in (page.locator('#dial .hand').get_attribute('style') or ''), page.locator('#dial .hand').get_attribute('style'))
+        check('other days dim while one is picked', page.locator('#dial.has-sel').count() == 1 and page.locator('#dial g.day.sel').count() == 1)
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(100)
+        check('leaving the ring goes back to the window', ro().startswith('30 DAYS'))
         page.locator('#dial g.day').nth(3).focus()
-        check('tooltip on keyboard focus too', 'requests' in tip.inner_text())
+        check('keyboard focus reads a day too', 'REQ' in ro() and not ro().startswith('30 DAYS'))
+        page.keyboard.press('ArrowRight')
+        check('arrow keys move round the ring', page.evaluate('document.activeElement === document.querySelectorAll("#dial g.day")[4]'))
+        page.keyboard.press('Enter')
+        check('Enter pins a day', page.locator('#dial g.day.pin').count() == 1)
+        page.keyboard.press('Escape')
+        check('Escape unpins', page.locator('#dial g.day.pin').count() == 0)
+        check('only one day is in the tab order', page.locator('#dial g.day[tabindex="0"]').count() == 1)
         check('days have aria labels', 'requests' in (page.locator('#dial g.day').first.get_attribute('aria-label') or ''))
         check('week ledger rows', page.locator('#weekLedger > div').count() == 4 and '800' in T('#weekLedger'))
         check('server errors this week are flagged', page.locator('#weekLedger dd.flag').count() == 1)
@@ -139,10 +155,15 @@ def main():
         d0 = doc()
         check('cost headline', T('#costBig') == 'US$%.2f' % d0['cost']['month_to_date'], T('#costBig'))
         check('last month in words', 'came to US$6.42' in T('#costLine'), T('#costLine'))
-        check('cost bars = days so far', page.locator('#costChart path.bar').count() == datetime.now(timezone.utc).day)
+        check('cost bars = days so far', page.locator('#costChart rect.bar').count() == datetime.now(timezone.utc).day and page.locator('#costChart rect.bar.now').count() == 1)
         check('services ledger', 'Bedrock' in T('#svc') and 'US$1.20' in T('#svc'))
         check('scope: whole account, before credits', 'whole AWS account' in T('#costScope') and 'before credits' in T('#costScope'))
-        check('no ALL-CAPS labels or middle dots in the page copy', '·' not in page.locator('body').inner_text())
+        check('no middle dots in the page copy', '·' not in page.locator('body').inner_text())
+        check('footer credit', page.locator('footer span').first.inner_text() == 'by DeMinh DeRozan')
+        check('footer carries the last-updated time', 'Last updated' in T('#schemaNote') and 'Data format v1' in T('#schemaNote'), T('#schemaNote'))
+        check('tables have header cells with scope', page.locator('#fnTable thead th[scope=col]').count() == 6 and page.locator('#fnTable tbody th[scope=row]').count() == 2)
+        check('functions: inline bars for runs', page.locator('#fnTable .ib').count() == 2)
+        check('services: table with inline bars', page.locator('#svc tbody tr').count() == 2 and page.locator('#svc .ib').count() == 2)
         check('no horizontal overflow at 1280', overflow(page) <= 0, overflow(page))
         check('no console errors (a)', not errors, errors)
         check('no 404s (a)', not missing, missing)
@@ -158,20 +179,25 @@ def main():
 
         # (c) stale data -> unknown + note
         ctx, page, errors, missing = open_page(b, doc(generated_at=iso(datetime.now(timezone.utc) - timedelta(hours=7))))
-        check('stale -> unknown lamp', page.locator('#state').get_attribute('class') == 'lamp unknown')
+        check('stale -> unknown badge', page.locator('#state').get_attribute('class') == 'badge unknown' and page.locator('#state').inner_text() == '[UNKNOWN]')
         check('stale headline', page.locator('#stateText').inner_text() == 'Roo might be asleep.')
-        check('stale note shown', page.locator('#staleNote').is_visible() and '7 hours' in page.locator('#staleNote').inner_text(), page.locator('#staleNote').inner_text())
+        sn = page.locator('#staleNote').inner_text()
+        check('stale note shown as a [STALE] box with a timestamp', page.locator('#staleNote').is_visible() and '7 hours' in sn and '[STALE]' in sn and 'Last check:' in sn, sn)
+        check('stale: next check says overdue', 'Next check: overdue' in page.locator('#updated').inner_text())
         ctx.close()
 
         # (d) degraded
         ctx, page, errors, missing = open_page(b, doc(overall={'state': 'degraded', 'reasons': ['api_errors']}))
-        check('degraded', page.locator('#state').get_attribute('class') == 'lamp degraded' and page.locator('#stateText').inner_text() == "Roo's groggy.")
+        check('degraded', page.locator('#state').get_attribute('class') == 'badge degraded' and page.locator('#state').inner_text() == '[DEGRADED]' and page.locator('#stateText').inner_text() == "Roo's groggy.")
         ctx.close()
 
         # (e) failed sections keep the rest
         ctx, page, errors, missing = open_page(b, doc(api={'error': 'unavailable'}, cost={'error': 'unavailable'}, sections_failed=['api', 'cost']))
         check('api failure -> no dial, plain message', page.locator('#dial g.day').count() == 0 and "didn't come through" in page.locator('#weekLedger').inner_text())
         check('api failure -> summary says so', "didn't come through" in page.locator('#summary').inner_text())
+        wl = page.locator('#weekLedger').inner_text()
+        check('missing data is a [NO DATA] box with the check time', '[NO DATA]' in wl and 'Last check:' in wl and page.locator('#weekLedger .notice').is_visible(), wl)
+        check('api failure hides the ring and findings', page.locator('#uptime').is_hidden() and page.locator('#findings').is_hidden())
         check('alarms still render', page.locator('#alarmLedger > div').count() == 4)
         check('cost failure message', page.locator('#costBig').inner_text() == '–' and "didn't come through" in page.locator('#svc').inner_text())
         check('footer names what the last check missed', 'api, cost' in page.locator('#schemaNote').inner_text())
@@ -180,7 +206,9 @@ def main():
 
         # (f) no file yet
         ctx, page, errors, missing = open_page(b, None, status=404)
-        check('missing file -> clear state', page.locator('#stateText').inner_text() == 'No readings yet.')
+        check('missing file -> clear state', page.locator('#stateText').inner_text() == 'No readings yet.' and page.locator('#state').inner_text() == '[NO DATA]')
+        check('missing file -> notices say no check on record', 'none on record' in page.locator('#alarmLedger').inner_text())
+        check('missing file -> function notice sits in a caption', page.locator('#fnTable caption .notice').count() == 1)
         ctx.close()
 
         # (g) data is rendered as text, never as markup
@@ -207,15 +235,45 @@ def main():
         check('no console errors (i)', not errors, errors)
         ctx.close()
 
-        # (j) the one load animation, and its reduced-motion off switch
-        ctx, page, errors, missing = open_page(b, doc())
-        check('dial winds once on load', page.locator('#dial.wind').count() == 1)
+        # (j) alarms log missing on its own
+        ctx, page, errors, missing = open_page(b, doc(alarms={'error': 'unavailable'}, sections_failed=['alarms']))
+        al = page.locator('#alarmLedger').inner_text()
+        check('alarm log missing -> [NO DATA] box, not a stray line', '[NO DATA]' in al and 'The alarm log' in al and 'Last check:' in al, al)
+        check('alarm log missing -> no ruler, no sentence', page.locator('#late').is_hidden() and page.locator('#lateText').inner_text() == '')
+        check('everything else still renders', page.locator('#dial g.day').count() == 30 and page.locator('#fnTable tbody tr').count() == 2)
         ctx.close()
-        ctx = b.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block', reduced_motion='reduce')
+
+        # (k) light theme + reduced motion
+        ctx = b.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block', color_scheme='light', reduced_motion='reduce')
         page = ctx.new_page()
         page.route('**/*', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(doc())) if 'status.json' in r.request.url else (r.continue_() if r.request.url.startswith(BASE) else r.fulfill(status=200, body='')))
         page.goto(BASE + '/status.html'); page.wait_for_timeout(400)
-        check('reduced motion: no winding', page.locator('#dial.wind').count() == 0 and page.locator('#dial g.day').count() == 30)
+        check('light theme: white paper', page.evaluate('getComputedStyle(document.body).backgroundColor') == 'rgb(255, 255, 255)')
+        check('light theme: same report', page.locator('#dial g.day').count() == 30 and page.locator('#state').inner_text() == '[OPERATIONAL]')
+        check('reduced motion: tooltip has no transition', page.evaluate("getComputedStyle(document.getElementById('tip')).transitionDuration") == '0s')
+        ctx.close()
+
+        # (l) the lively bits, with motion on
+        ctx, page, errors, missing = open_page(b, doc(), motion='no-preference')
+        v0 = page.locator('#findings dd.v').first.inner_text()
+        page.wait_for_timeout(1300)
+        check('figures count up and land on the exact value', page.locator('#findings dd.v').first.inner_text() == '120', (v0, page.locator('#findings dd.v').first.inner_text()))
+        check('the ring is swept in on load', page.locator('#dial.scan').count() == 1)
+        m1 = page.locator('#updated').inner_text()
+        page.wait_for_timeout(1100)
+        m2 = page.locator('#updated').inner_text()
+        check('next-check countdown ticks', '(in ' in m1 and m1 != m2, (m1, m2))
+        l1 = page.locator('#rooLine').inner_text()
+        page.click('#rooBtn'); page.wait_for_timeout(300)
+        check('poking Roo gives another line', page.locator('#rooLine').inner_text() != l1)
+        page.locator('#s5').scroll_into_view_if_needed(); page.wait_for_timeout(900)
+        check('cost bars grow in when seen', page.locator('#costChart svg.grown').count() == 1)
+        page.locator('#costChart rect.hit').nth(2).hover(); page.wait_for_timeout(150)
+        check('cost crosshair shows the value on the axis', page.locator('#costChart .xh.on').count() == 1 and page.locator('#costChart .xh text').text_content() == 'US$0.30', page.locator('#costChart .xh text').text_content())
+        check('section index follows the scroll', page.locator('#toc a.on').get_attribute('href') == '#s5', page.locator('#toc a.on').get_attribute('href'))
+        page.locator('ol.flow li').nth(3).hover(); page.wait_for_timeout(150)
+        check('a method step lights its part of the pipeline', page.locator('#pipeline.focus').count() == 1 and page.locator('#pipeline [data-s="4"].lit').count() == 3 and page.locator('#pipeline [data-s="2"].lit').count() == 0)
+        check('no console errors (l)', not errors, errors)
         ctx.close()
 
         b.close()
