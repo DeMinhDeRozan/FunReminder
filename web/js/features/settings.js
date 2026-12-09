@@ -165,6 +165,7 @@ export function renderSettingsPanel(body) {
             toggle('Rude gesture', P('mascot.cheeky'), set('mascot.cheeky'), 'Off: Roo shakes a fist instead of the finger.'),
             toggle('Celebrations', P('mascot.celebrations'), set('mascot.celebrations'), 'Roo celebrates achievements.'),
             toggle('Hello on every visit', P('mascot.greeting'), set('mascot.greeting'), 'Roo hops in and greets you by the name in your email, once per visit. He is a bit rude about it.'),
+            toggle('Check-ins', P('mascot.checkins'), set('mascot.checkins'), 'Every 20 minutes or so Roo asks if you are alright, then makes it clear he is not helping. Never while you type.'),
             field('Performers', rotationPicks())),
         section('Sound',
             toggle('Sound effects and ambience', P('sound.enabled'), set('sound.enabled'), 'Task, focus and achievement sounds. Reminder alarms are separate.'),

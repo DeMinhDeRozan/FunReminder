@@ -190,7 +190,9 @@ def group_hide(browser):
                                      "els => els.map(e => [e.dataset.panel, e.innerText.trim(), e.getAttribute('aria-label')])")
     labels = [r[1] for r in rail]
     ck('rail has a Hide entry', 'Hide' in labels, labels)
-    ck('rail no longer has a Clock entry', 'Clock' not in labels, labels)
+    # 2026-12-10: "Clock" is back in the rail, but as the quick place/clock-type switcher, not clock mode
+    clock_btn = [r for r in rail if r[0] == 'clock']
+    ck('the rail Clock entry is the quick switcher (not clock mode)', bool(clock_btn) and clock_btn[0][2] == 'Clock and place', clock_btn)
     hide_btn = [r for r in rail if r[0] == 'hide']
     ck('the Hide entry has an aria-label', bool(hide_btn) and hide_btn[0][2] == 'Hide',
        hide_btn[0] if hide_btn else None)
@@ -648,7 +650,9 @@ def group_sw():
     ck('the video extensions return early', 'mp4|webm' in src)
     ck('the video early-return comes before the static-file cache', src.index('mp4|webm') < src.index(
         r'\.(js|css|png|webp|svg|jpg|jpeg|mp3|webmanifest|json|woff2?)$'))
-    ck('the cache version was bumped', "fr-v2.6" in src, src.split('\n')[8] if len(src.split('\n')) > 8 else '')
+    import re as _re
+    _v = _re.search(r"fr-v(\d+)\.(\d+)", src)
+    ck('the cache version was bumped (>= 2.6)', bool(_v) and (int(_v.group(1)), int(_v.group(2))) >= (2, 6), _v and _v.group(0))
 
 
 # ================================================================ (e) widths
@@ -696,7 +700,8 @@ def group_reach(browser):
     ctx, page, stub, errors, media, missing = fresh(browser, size=(390, 844),
                                                     prefs={'scene': 'bg-ascii-rest-tokyo-rain', 'ui.chat': False})
     boot(page)
-    ck('phone + chat closed: the rail is NOT reachable', wait_not_visible(page, '.fr-rail'))
+    # 2026-12-10: the rail is a fixed bottom bar on phones now, so it stays reachable with the chat closed
+    ck('phone + chat closed: the rail (bottom bar) is still reachable', visible(page, '.fr-rail'))
     ck('phone + chat closed: the dock is', visible(page, '.fr-dock'))
     pills = page.eval_on_selector_all('.fr-dock .fr-dock-pill',
                                       "els => els.map(e => [e.innerText.trim(), e.getAttribute('aria-label')])")

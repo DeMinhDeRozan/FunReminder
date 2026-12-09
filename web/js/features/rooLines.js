@@ -33,6 +33,25 @@ export const LINES = {
         streak: ['Don’t break it now!', 'Streak’s lookin’ tidy.'],
         milestone: ['Look at you go!', 'Bloody oath!']
     },
+    /* Roo checking in now and then (checkin.js): concern, then immediately none of the responsibility */
+    checkin: {
+        default: [
+            "You alright, mate? If you need something, don't come find me.",
+            "Just checkin' in. Not helpin'. Just checkin'.",
+            'Need anything? Great. Neither do I. See ya.',
+            "If ya reminder doesn't go off, I was never here.",
+            'Still alive? Good. Legally I had to ask.',
+            "Need a hand? I've only got paws. Sorry.",
+            'Any problems, take it up with management. I am not management.',
+            "You good? Don't answer, I'm on smoko.",
+            "Forgot somethin'? Not my fault. Read the fine print.",
+            "Drink some water, legend. That's not advice, I'm a kangaroo.",
+            'Everything alright? Cool. Complaints go in the bin out back.',
+            "Oi, still here? Me too, unfortunately.",
+            "Need help? Have ya tried turnin' it off and on again? Bye.",
+            "Checked on ya. Box ticked. I'm off."
+        ]
+    },
     /* the hello on every visit (greeting.js): {name} = the name part of the email, {days}, {time} */
     hello: {
         default: ['Oi {name}! Look what the cat dragged in.', '{name}, ya galah. Back for more?', "Strewth, it's {name}. Hide the biscuits.",

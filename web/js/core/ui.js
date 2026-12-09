@@ -72,19 +72,29 @@ export function onWideChange(fn) { wideMQ.addEventListener('change', fn); }
 
 export function registerPanel(def) { panels.set(def.id, def); }
 
+/* The navigation rail. Built once, appended to <body>, position: fixed at EVERY width, so it never
+ * jumps when the window is resized or the page is zoomed (2026-12-10: it used to live inside the
+ * chat card below 1200px and move to the left edge above it, so zooming in made it hop around).
+ *   >= 600px  a column pinned to the top-left corner (labels drop when the window is short)
+ *   <  600px  a bar pinned to the bottom edge, like a phone app's tab bar
+ * order: panel ids, plus '|' (a divider) and '~' (a spacer that pushes the rest to the bottom).
+ * A panel registered with desk: true sits in the column only; on the bottom bar it moves into More. */
 export function mountShell(order) {
-    rail = h('nav', { class: 'fr-rail', 'aria-label': 'FunReminder tools' });
+    rail = h('nav', { class: 'fr-rail', 'aria-label': 'FunReminder navigation' });
     order.forEach(id => {
+        if (id === '|') { rail.appendChild(h('span', { class: 'fr-rail-sep', 'aria-hidden': 'true' })); return; }
+        if (id === '~') { rail.appendChild(h('span', { class: 'fr-rail-gap', 'aria-hidden': 'true' })); return; }
         const p = panels.get(id);
+        if (!p) return;
         // an entry with an action opens its own overlay instead of a panel
         rail.appendChild(h('button', {
-            class: 'fr-rail-btn', type: 'button', dataset: { panel: id }, title: p.title,
-            'aria-label': p.title, onclick: () => (p.action ? p.action(id) : current === id ? closePanel() : openPanel(id))
+            class: 'fr-rail-btn' + (p.desk ? ' fr-desk' : ''), type: 'button', dataset: { panel: id }, title: p.title,
+            'aria-label': p.title, onclick: e => (p.action ? p.action(id, e.currentTarget) : current === id ? closePanel() : openPanel(id))
         }, iconEl(p.icon), h('span', { class: 'fr-rail-label' }, p.short || p.title)));
     });
-    // narrow screens: the rail sits in the chat column under the header
-    railAnchor = document.querySelector('.wrapper .header');
-    if (railAnchor) railAnchor.insertAdjacentElement('afterend', rail); else document.body.appendChild(rail);
+    railAnchor = null;
+    document.body.appendChild(rail);
+    document.body.classList.add('fr-has-rail');
 
     scrim = h('div', { class: 'fr-scrim', onclick: closePanel });
     sheetTitle = h('h2', { class: 'fr-sheet-title', id: 'frSheetTitle' });
@@ -102,6 +112,7 @@ export function mountShell(order) {
 export function openPanel(id) {
     const p = panels.get(id);
     if (!p || !p.render) return;
+    closePopover();
     if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
     if (!current) lastFocus = document.activeElement;
     current = id;
@@ -134,19 +145,69 @@ export function closePanel() {
 
 export function currentPanel() { return current; }
 
-/* The rail normally sits in the chat column. When the chat is hidden it has to
- * move out of it, or it goes invisible with its parent (an opacity:0 ancestor
- * hides its children whatever they ask for). Only done where the rail is a
- * fixed, free-floating bar anyway. */
+/* Kept for views.js: the rail no longer moves (it is always fixed on <body>), this only marks
+ * "the chat is closed" on it for styling. */
 export function dockRail(outside) {
-    if (!rail) return;
-    if (outside) {
-        if (rail.parentElement !== document.body) document.body.appendChild(rail);
-    } else if (railAnchor && rail.parentElement !== railAnchor.parentElement) {
-        railAnchor.insertAdjacentElement('afterend', rail);
-    }
-    rail.classList.toggle('floating', !!outside);
+    if (rail) rail.classList.toggle('floating', !!outside);
 }
+export function railButton(id) { return rail ? rail.querySelector('.fr-rail-btn[data-panel="' + id + '"]') : null; }
+
+/* ---------- popovers (More menu, quick clock) ----------
+ * One at a time. Placed next to the thing that opened it: to the right of a rail button, above the
+ * bottom bar, or under the header clock. Esc, a click outside, or opening another one closes it. */
+let pop = null, popAnchor = null, popCleanup = null, popClosers = null;
+export function closePopover() {
+    if (!pop) return;
+    const anchor = popAnchor;
+    if (popCleanup) { try { popCleanup(); } catch (e) {} popCleanup = null; }
+    pop.remove(); pop = null; popAnchor = null;
+    if (popClosers) { popClosers(); popClosers = null; }
+    if (anchor) { anchor.setAttribute('aria-expanded', 'false'); anchor.classList.remove('active'); }
+}
+export function popoverOpenFor(anchor) { return !!pop && popAnchor === anchor; }
+function placePopover() {
+    if (!pop || !popAnchor) return;
+    const r = popAnchor.getBoundingClientRect();
+    const vw = innerWidth, vh = innerHeight, m = 10;
+    const w = Math.min(pop.offsetWidth || 300, vw - 2 * m);
+    const ph = pop.offsetHeight;
+    let left, top;
+    if (popAnchor.closest('.fr-rail') && vw >= 600) {           // side column: open to its right
+        left = r.right + 12; top = r.top - 8;
+    } else if (popAnchor.closest('.fr-rail')) {                // bottom bar: open above it
+        left = vw - w - m; top = r.top - ph - 10;
+    } else {                                                   // anything else (the header clock): below it
+        left = r.right - w; top = r.bottom + 8;
+    }
+    left = Math.max(m, Math.min(left, vw - w - m));
+    top = Math.max(m, Math.min(top, vh - ph - m));
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+}
+/* build(body, close) fills the popover; may return a cleanup function */
+export function openPopover(anchor, { label, build, cls = '' }) {
+    if (popoverOpenFor(anchor)) { closePopover(); return; }
+    closePopover();
+    if (current) closePanel();
+    popAnchor = anchor;
+    pop = h('div', { class: 'fr-pop ' + cls, role: 'dialog', 'aria-label': label });
+    document.body.appendChild(pop);
+    popCleanup = build(pop, closePopover) || null;
+    anchor.setAttribute('aria-expanded', 'true'); anchor.classList.add('active');
+    placePopover();
+    requestAnimationFrame(placePopover);
+    const onDown = e => { if (pop && !pop.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
+    const onKey = e => { if (e.key === 'Escape') { const a = popAnchor; closePopover(); if (a && a.focus) a.focus(); } };
+    const onResize = () => placePopover();
+    setTimeout(() => document.addEventListener('pointerdown', onDown, true), 0);
+    document.addEventListener('keydown', onKey);
+    addEventListener('resize', onResize);
+    popClosers = () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); removeEventListener('resize', onResize); };
+    const first = pop.querySelector('button, a[href], select, input');
+    if (first && !matchMedia('(pointer: coarse)').matches) first.focus({ preventScroll: true });
+    return pop;
+}
+export function repositionPopover() { placePopover(); }
+
 /* re-render the open panel (called when its data changes) */
 export function refreshPanel(id) {
     if (current !== id) return;

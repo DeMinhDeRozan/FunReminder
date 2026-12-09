@@ -43,6 +43,7 @@ export const DEFAULT_PREFS = {
     'mascot.reactions': true,             // cameos for tamper alarm, snooze nagging, easter eggs
     'mascot.cheeky': true,                // the finger. Off = fist shake instead
     'mascot.celebrations': true,          // kangaroo celebrates achievements
+    'mascot.checkins': true,              // Roo pops in now and then: "You alright, mate?" (features/checkin.js)
     'mascot.greeting': true,              // "Oi, {name}!" hello cameo once per visit (features/greeting.js)
     'mascot.rotation': ['plumber', 'dunk', 'pirate'],
     // sound

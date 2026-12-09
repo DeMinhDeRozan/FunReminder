@@ -2838,9 +2838,13 @@
     const BAN_VARIANT_KEY = 'fr_ban_variant';   // sessionStorage: the last variant used, so the next ban differs
     const BAN_SYNC_MIN_GAP_MS = 15000;   // focus / visibility events can't spam the server
     const BAN_POLL_EVERY_TICKS = 60;     // while banned: re-check every 60s (manual unban, extended ban)
+    // 2026-12-10: guests get a ban key too (their per-browser id). Before, a guest had no banner and
+    // "clear site data" looked like an unban; the server now bans the connection as well (Lambda pack
+    // v10), so a fresh guest id still gets the banner from ban_status straight away.
     function banKey() {
         const u = currentUser();
-        return u && u.sub ? BAN_KEY_PREFIX + u.sub : null;
+        if (u && u.sub) return BAN_KEY_PREFIX + u.sub;
+        return USER_ID ? BAN_KEY_PREFIX + 'guest:' + USER_ID : null;
     }
     try { // old client-side-timer keys (fixed 24h, never matched the server)
         localStorage.removeItem('mate_ban_v1');
@@ -3331,8 +3335,7 @@
         banSyncing = true;
         lastBanSync = Date.now();
         try {
-            const headers = await authHeaders();
-            if (!headers.Authorization) return;
+            const headers = await authHeaders();   // guests ask too: the server answers them from the IP ban
             const res = await fetch(SEND_URL, {
                 method: 'POST',
                 headers,
@@ -3353,7 +3356,7 @@
 
     // A chat reply said `banned: true`. Use the ban the server attached, or ask for it.
     function handleBanResponse(data) {
-        if (!banKey()) return;                         // guest: no banner
+        if (!banKey()) return;
         if (data && data.ban && data.ban.active) applyServerBan(data.ban);
         else syncBan(true);
     }

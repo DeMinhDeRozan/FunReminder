@@ -765,14 +765,12 @@ def test_layout(ctx):
 
 # ---------------------------------------------------------------- guests
 def test_guest(ctx):
-    print('\n(extra) guest / logged out: unchanged behaviour')
+    print('\n(extra) guest / logged out, not banned: unchanged behaviour')
     stub = Stub()
-    stub.set_temp(600)
     page = new_page(ctx, stub, signed_in=False, hoop='on')
     goto(page)
     ck('guest really has no auth', page.evaluate("localStorage.getItem('mate_auth')") is None)
-    ck('guest: no banner (unchanged, the server still 429s them)',
-       not page.locator('.ban-banner').is_visible())
+    ck('guest, not banned: no banner', not page.locator('.ban-banner').is_visible())
     ck('guest: input usable', page.get_attribute('#userInput', 'disabled') is None)
     ck('guest: no free play', page.evaluate('window.__hoop.free') is False)
     page.fill('#userInput', 'guest reminder')
@@ -784,13 +782,33 @@ def test_guest(ctx):
     page.close()
 
 
+def test_guest_banned(ctx):
+    """2026-12-10 (Lambda pack v10): clearing site data used to look like an unban, because a guest
+    had no banner and a fresh guest id. Now the server answers a guest's ban_status from the IP ban."""
+    print('\n(extra) guest after "clear site data" on a banned connection')
+    stub = Stub()
+    stub.set_temp(600)
+    page = new_page(ctx, stub, signed_in=False, hoop='on')
+    goto(page)
+    page.wait_for_timeout(600)
+    ck('guest asked ban_status without a token', stub.ban_calls >= 1, stub.ban_calls)
+    ck('guest: banner from the server', page.locator('.ban-banner').is_visible())
+    key = page.evaluate("Object.keys(localStorage).find(k => k.indexOf('mate_ban_v3:guest:') === 0) || ''")
+    ck('guest: ban cached under the guest key', bool(key), key)
+    page.fill('#userInput', 'let me in')
+    page.press('#userInput', 'Enter')
+    page.wait_for_timeout(600)
+    ck('guest while banned: nothing reaches POST /reminder', len(stub.prompts) == 0, len(stub.prompts))
+    page.close()
+
+
 # ---------------------------------------------------------------- main
 def main():
     srv = serve()
     with sync_playwright() as pw:
         br = pw.chromium.launch(channel='chrome', args=['--disable-dev-shm-usage'])
         for fn in (test_variants, test_no_posts, test_free_play, test_lifecycle,
-                   test_after_unban, test_skew, test_a11y, test_layout, test_guest):
+                   test_after_unban, test_skew, test_a11y, test_layout, test_guest, test_guest_banned):
             ctx = br.new_context(viewport={'width': 1280, 'height': 900})
             try:
                 fn(ctx)

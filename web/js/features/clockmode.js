@@ -53,17 +53,43 @@ export function setDigits(on) { store.setPreference('clock.modeDigits', !!on); }
 const clock = () => (window.FR && FR.clock) || null;
 const now = () => { const c = clock(); return c ? c.zoned(new Date()) : new Date(); };
 
+/* One digit = a column of numbers that slides so the current one sits in the middle.
+ * Like an odometer, the column carries one extra "0" after its last digit: 9 -> 0 rolls FORWARD
+ * onto that spare 0 and then snaps (no transition) to the real 0 at the top, which looks the same.
+ * Before 2026-12-10 it slid back up through every digit, with the springy overshoot carrying it
+ * past 0, so every 10 s the seconds jumped out of line (and the minutes every 10 min). */
 function column(range) {
     const stack = h('div', { class: 'fr-cm-stack' },
-        ...Array.from({ length: range + 1 }, (_, n) => h('span', { class: 'fr-cm-d' }, String(n))));
+        ...Array.from({ length: range + 2 }, (_, n) => h('span', { class: 'fr-cm-d' }, String(n % (range + 1)))));
     const col = h('div', { class: 'fr-cm-col' }, stack);
-    col._set = v => {
-        stack.style.transform = `translateY(${-v}em)`;
-        [...stack.children].forEach((el, i) => {
-            const d = Math.abs(i - v);
-            el.className = 'fr-cm-d' + (d === 0 ? ' on' : d === 1 ? ' near' : d === 2 ? ' far' : ' dim');
-        });
+    let cur = null, snapTimer = null;
+    const light = pos => [...stack.children].forEach((el, i) => {
+        const d = Math.abs(i - pos);
+        el.className = 'fr-cm-d' + (d === 0 ? ' on' : d === 1 ? ' near' : d === 2 ? ' far' : ' dim');
+    });
+    const jump = pos => {                                  // move with no animation
+        stack.classList.add('snap');                       // no slide, and no opacity cross-fade either
+        stack.style.transform = `translateY(${-pos}em)`;
+        light(pos);
+        void stack.offsetHeight;                           // commit before the transitions come back
+        stack.classList.remove('snap');
     };
+    col._set = v => {
+        if (v === cur) return;
+        clearTimeout(snapTimer);
+        const wrap = cur === range && v === 0;
+        cur = v;
+        if (wrap && !col.closest('.still')) {
+            stack.style.transform = `translateY(${-(range + 1)}em)`;   // roll on to the spare 0...
+            light(range + 1);
+            snapTimer = setTimeout(() => jump(0), 450);                 // ...then swap to the real one
+            return;
+        }
+        stack.style.transform = `translateY(${-v}em)`;
+        light(v);
+    };
+    col._jump = v => { clearTimeout(snapTimer); cur = v; jump(v); };
+    col._cur = () => cur;
     return col;
 }
 
@@ -172,6 +198,7 @@ export function openClockMode() {
     document.body.appendChild(overlay);
     document.body.classList.add('fr-cm-on');
     paint();
+    Object.values(cols).forEach(c => c._jump(c._cur()));   // open on the right digits, no spin-up
     requestAnimationFrame(() => overlay.classList.add('in'));
     timer = setInterval(paint, 250);
 

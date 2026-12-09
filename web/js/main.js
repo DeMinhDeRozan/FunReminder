@@ -23,10 +23,12 @@ import { initMascot, mascot } from './features/mascot.js';
 import { initGreeting } from './features/greeting.js';
 import { openClockMode, closeClockMode } from './features/clockmode.js';
 import { openHideMode, closeHideMode, setHideMode, hideMode } from './features/hidemode.js';
+import { openMore, openQuickClock, mountZoneChip } from './features/navmenus.js';
+import { initCheckins } from './features/checkin.js';
 import { initPwa } from './pwa.js';
 
 const FR = window.FR = window.FR || {};
-FR.version = '2.1.0';
+FR.version = '2.9.0';
 
 // the inline script may already be ticking: give it the clock right away
 FR.clock = clock;
@@ -60,14 +62,20 @@ async function boot() {
     registerPanel({ id: 'today', title: 'Today', icon: 'today', render: renderToday, action: openTodayView });
     registerPanel({ id: 'tasks', title: 'Tasks', icon: 'tasks', render: renderTasksPanel });
     registerPanel({ id: 'focus', title: 'Focus', icon: 'focus', render: renderFocusPanel });
-    registerPanel({ id: 'events', title: 'Countdowns', short: 'Events', icon: 'events', render: renderEventsPanel });
+    registerPanel({ id: 'events', title: 'Countdowns', short: 'Events', icon: 'events', render: renderEventsPanel, desk: true });
     registerPanel({ id: 'stats', title: 'Progress', short: 'Stats', icon: 'stats', render: renderStatsPanel });
-    registerPanel({ id: 'settings', title: 'Settings', icon: 'settings', render: renderSettingsPanel });
+    registerPanel({ id: 'settings', title: 'Settings', icon: 'settings', render: renderSettingsPanel, desk: true });
+    // 2026-12-10: quick switches for the clock and place, and a More menu (Progress + outside links)
+    registerPanel({ id: 'clock', title: 'Clock and place', short: 'Clock', icon: 'globe', action: openQuickClock });
+    registerPanel({ id: 'more', title: 'More', icon: 'more', action: openMore });
     // the rail entry that used to say "Clock" now says "Hide": it hides the chat and
     // everything else, leaving the background - and, if that is how it was last used, the
     // clock face on top of it. Clock mode lives in Settings > Clock.
-    registerPanel({ id: 'hide', title: 'Hide', short: 'Hide', icon: 'eye-off', action: openHideMode });
-    mountShell(['today', 'tasks', 'focus', 'events', 'stats', 'hide', 'settings']);
+    registerPanel({ id: 'hide', title: 'Hide', short: 'Hide', icon: 'eye-off', action: () => openHideMode(), desk: true });
+    // planning first, then the view switches, then the rarely used stuff at the bottom.
+    // Stats moved into More (streaks are nice, not daily); on the phone bar Events/Hide/Settings do too.
+    mountShell(['today', 'tasks', 'focus', 'events', '|', 'clock', 'hide', '~', 'more', 'settings']);
+    mountZoneChip();
     mountTodayColumn();
     initViews();
 
@@ -75,6 +83,7 @@ async function boot() {
     const visit = { prevSeen: store.getPreference('lastSeenAt') || 0, firstVisit: !store.getPreference('onboarded') };
     initMascot();
     initGreeting(visit);   // Roo says hello by name, once per visit
+    initCheckins();        // ...and checks in now and then, without taking any responsibility
     startDueChecker();
 
     window.addEventListener('fr:task-completed', () => scheduleEvaluation());

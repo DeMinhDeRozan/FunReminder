@@ -6,3 +6,4 @@ ENTRA_SETUP.md
 FunReminder.json
 PROJECT_PLAN.md
 web/*.bak
+.tmp-claude/

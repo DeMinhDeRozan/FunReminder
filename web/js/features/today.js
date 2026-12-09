@@ -44,8 +44,9 @@ export function renderToday(body) {
         fill(root, 
             h('div', { class: 'fr-greet' },
                 h('div', null, h('div', { class: 'fr-greet-hi' }, greetingFor(nm.getHours()) + '.'),
-                    h('div', { class: 'fr-hint' }, nm.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }))),
-                streaksOn && s.currentStreak ? h('div', { class: 'fr-streak', title: 'Active days in a row' }, iconEl('flame'), h('b', null, s.currentStreak), h('span', null, 'day' + (s.currentStreak > 1 ? 's' : ''))) : null),
+                    // the streak is a footnote, not a headline (2026-12-10): a small chip after the date
+                    h('div', { class: 'fr-hint fr-greet-date' }, nm.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }),
+                        streaksOn && s.currentStreak ? h('span', { class: 'fr-streak', title: s.currentStreak + ' active day' + (s.currentStreak > 1 ? 's' : '') + ' in a row' }, iconEl('flame'), String(s.currentStreak)) : null))),
             zones.length ? h('div', { class: 'fr-zones' }, ...zones.map(z => h('div', { class: 'fr-zone' }, h('span', null, z.label), h('b', null, z.time), z.day ? h('em', null, z.day) : null))) : null,
             h('div', { class: 'fr-kpis three' },
                 h('div', { class: 'fr-kpi' }, h('b', null, s.completedToday), h('span', null, 'done today')),
