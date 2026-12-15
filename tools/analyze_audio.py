@@ -105,7 +105,7 @@ COMMENTARY_LINES = [
 # who may cut whom on the commentary bus: a result line takes the priority of the shot it talks about (shared files
 # such as go_after_any_point_if_score too); release lines are below every result. Higher cuts lower (80 ms fade);
 # equal or lower is dropped, never queued.
-COMMENTARY_PRIORITY = {'full_court': 4, 'logo': 4, 'three': 3, 'free_throw': 2, 'two': 2, 'air_ball': 1, 'miss': 0, 'release': -1}
+COMMENTARY_PRIORITY = {'dunk': 4, 'layup': 2, 'takeoff': -1, 'full_court': 4, 'logo': 4, 'three': 3, 'free_throw': 2, 'two': 2, 'air_ball': 1, 'miss': 0, 'release': -1}
 COMMENTARY_IDS = [l[0] for l in COMMENTARY_LINES]
 
 JS_ENVELOPE = """
@@ -226,10 +226,33 @@ def current_lines():
         return [t + ([],) for t in COMMENTARY_LINES]
 
 
+DRIVES = ['dunk', 'layup']
+
+
+def add_drive_lines(table, meas):
+    """Discover only real drive WAVs. Preserve existing importer settings and links.
+    dunk_takeoff_1.wav = plant, dunk_miss_1.wav = miss, dunk_score_1.wav or
+    dunk.wav / dunk_1.wav = made. Same convention for layup. No placeholder URLs."""
+    known = {row[0] for row in table}
+    for fid in sorted(meas):
+        category, sep, suffix = fid.partition('_')
+        if category not in DRIVES or (sep and not suffix) or fid in known or meas[fid]['bus'] != 'commentary':
+            continue
+        tag = suffix.split('_')[0]
+        trigger = tag if tag in ('takeoff', 'miss') else 'score'
+        group, _, version = fid.rpartition('_')
+        if not version.isdecimal():
+            group, version = fid, None
+        else:
+            version = int(version)
+        table.append((fid, trigger, [category], 'now', group, version, []))
+
+
 def build(meas):
     files = []
     missing = []
     table = current_lines()
+    add_drive_lines(table, meas)
     commentary_ids = [l[0] for l in table]
     def add(fid, bus, enabled=True, note=None):
         m = meas.get(fid)
@@ -302,7 +325,7 @@ def build(meas):
                      'min_frac': ONSET_MIN_FRAC, 'min_gap_s': ONSET_MIN_GAP_S},
         'files': files,
         'pools': {'failed_shot': [l['id'] for l in lines if l['trigger'] == 'miss']},
-        'commentary': {'categories': ALL, 'priority': COMMENTARY_PRIORITY, 'lines': lines,
+        'commentary': {'categories': ALL + DRIVES, 'priority': COMMENTARY_PRIORITY, 'lines': lines,
                        'versions': {g: m for g, m in groups.items() if len(m) > 1}},
         'combined': {k: v for k, v in COMBINED.items()},
     }

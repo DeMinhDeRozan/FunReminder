@@ -73,6 +73,15 @@ export const FADE = freeze({
     minTurnDeg: 120, maxTurnDeg: 300  // a turn outside this tries the other way round first
 });
 
+/** Phase 20C. Predicted lateral travel for the feet clearance check, in metres.
+ * The rig gets the remaining space separately, including in a blocked corner. */
+export const FACE = freeze({
+    ramp: 0.75, arcBuffer: 0.75, drift: [0.78, 0.48, 0.20], tieRad: 1e-6,
+    turnMin: 0.22, turnMax: 0.36, takeoffAt: 0.50, releaseAfterTurn: 0.04, releasePerLevel: 0.04,
+    airTime: 0.50, airPerLevel: 0.06, land: 0.18, recover: 0.40, deepRecover: 0.20,
+    windows: { standing: 0.55, walking: 0.45, running: 0.35 }, lateralPerW: 0.05
+});
+
 /** the shot meter and the shared timing model (immersive/shotTiming.js) */
 export const METER = freeze({
     idealFrac: 0.72,           // the ideal release sits at this height of the bar
@@ -96,7 +105,7 @@ export const WINDOW_MS = freeze([
 ]);
 
 /** normal shots on the move: the window shrinks smoothly with the speed at the gather */
-export const MOVE_WINDOW = freeze({ walk: 0.9, run: 0.72 });
+export const MOVE_WINDOW = freeze({ walk: 0.9, run: 0.72, runSpeed: 3.2 });  // m/s at the running plateau for all styles
 /** fadeaway multipliers on the distance window (standing / walking / running, by the speed at the gather) */
 export const FADE_WINDOW = freeze({ standing: 0.45, walking: 0.35, running: 0.25 });
 /** the court's difficulty setting scales every window (the same rule for every shot) */

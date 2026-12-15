@@ -53,6 +53,8 @@ export function createHoopAudio(host, opts = {}) {
     /* simulation time -> audio clock, frame by frame (a synchronous run of frames, e.g. a reduced-motion instant
        shot, continues the previous mapping instead of piling every sound onto "now") */
     const sink = {
+        takeoff(p) { run(director.takeoff(p.attemptId, p.style, out.now())); },
+        cancelTakeoff(p) { run(director.cancelTakeoff(p.attemptId, out.now())); },
         release(o) {
             const a = out.now();
             map.set(o.ballId, { t0: 0, a0: a });

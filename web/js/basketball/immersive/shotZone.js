@@ -16,6 +16,7 @@
  */
 import { RIM, LINES, COURT, isBeyondThreePointLine } from '../core/courtSpec.js';
 import { POSITIONS } from '../core/positions.js';
+import { FACE } from './shotTuning.js';
 
 export const ZONES = Object.freeze({
     freeThrowRadius: 0.5,          // m around the free-throw spot (x = LINES.freeThrowX, z = 0)
@@ -25,12 +26,46 @@ export const ZONES = Object.freeze({
     fullCourtFrom: COURT.halfCourtX + 3.0 // m from the rim: beyond the logo zone (≈ 15.4 m)
 });
 
+/** Smooth posture changes. Level 0 holds through the arc, level 2 starts at the logo line. */
+export function faceLevel(distance) {
+    const ramp = centre => {
+        const t = Math.max(0, Math.min(1, (distance - centre + FACE.ramp) / (2 * FACE.ramp)));
+        return t * t * (3 - 2 * t);
+    };
+    return ramp(LINES.threePointRadius + FACE.arcBuffer) + ramp(ZONES.logoFrom - FACE.ramp);
+}
+
+// The eye sets the angle. Only the feet determine the range and available landing space.
+export function faceAtPress(spot, eye, heading, rim, area) {
+    const dx = rim.x - eye.x, dz = rim.z - eye.z;
+    const facing = dx || dz ? Math.atan2(dx, dz) : heading;
+    const delta = Math.atan2(Math.sin(facing - heading), Math.cos(facing - heading));
+    const amount = Math.abs(delta), distance = rimDistanceXZ(spot);
+    if (amount <= Math.PI / 2 + 1e-12 || distance > ZONES.logoFrom) return null;
+
+    // Ray distance to the first court edge. The locomotion area already excludes the foot margin.
+    const edge = (p, v, lo, hi) => Math.abs(v) < 1e-12 ? Infinity : ((v > 0 ? hi : lo) - p) / v;
+    const room = side => Math.max(0, Math.min(
+        edge(spot.x, side * Math.cos(facing), area.minX, area.maxX),
+        edge(spot.z, -side * Math.sin(facing), area.minZ, area.maxZ)));
+    const space = { L: room(1), R: room(-1) };
+    const inward = space.R >= space.L ? 'R' : 'L';
+    const tie = Math.PI - amount <= FACE.tieRad;
+    const sign = tie ? (inward === 'R' ? 1 : -1) : Math.sign(delta);
+    const preferred = sign > 0 ? 'R' : 'L';
+    const level = faceLevel(distance), i = Math.min(1, Math.floor(level));
+    const drift = FACE.drift[i] + (FACE.drift[i + 1] - FACE.drift[i]) * (level - i);
+    const lean = space[preferred] <= drift ? inward : preferred;
+    return Object.freeze({ turn: Object.freeze({ sign, amount }), lean, leanBy: lean === preferred ? 'turn' : 'sideline',
+                           room: space[lean], level, distance });
+}
+
 /** horizontal distance (m) from the rim centre */
 export function rimDistanceXZ(p) { return Math.hypot(p.x - RIM.centre.x, p.z - RIM.centre.z); }
 
 /**
  * @param {{x:number, z:number}} spot takeoff floor point
- * @param {{ speed?: number, style?: string }} [o] speed at the gather (m/s), shooting style ('normal' | 'fadeaway')
+ * @param {{ speed?: number, style?: string }} [o] speed at the gather (m/s), shooting style ('normal' | 'fadeaway' | 'faceaway')
  * @returns {{ category: string, distance: number, beyondArc: boolean, deep: boolean, zoneId: string, freeThrow: boolean }}
  */
 export function classifyShot(spot, o = {}) {

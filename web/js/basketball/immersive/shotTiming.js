@@ -17,7 +17,7 @@
  *                  the production solver from the real release point; the physics decides the result.
  */
 import { RIM, BALL, BACKBOARD, PHYSICS_DEFAULTS } from '../core/courtSpec.js';
-import { DRIVE, MOVE, FORM_F, FADE, METER, WINDOW_MS, MOVE_WINDOW, FADE_WINDOW, DIFFICULTY_WINDOW, ASSIST_WINDOW, MIN_WINDOW_MS,
+import { DRIVE, MOVE, FORM_F, FADE, FACE, METER, WINDOW_MS, MOVE_WINDOW, FADE_WINDOW, DIFFICULTY_WINDOW, ASSIST_WINDOW, MIN_WINDOW_MS,
          FEEDBACK, ERROR } from './shotTuning.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -34,9 +34,13 @@ export function interp(table, x) {
     return table[table.length - 1][1];
 }
 
-const MOVE_TABLE = [[0, 1], [MOVE.idleBelow, 1], [MOVE.walkSpeed, MOVE_WINDOW.walk], [3.2, MOVE_WINDOW.run], [MOVE.sprintSpeed, MOVE_WINDOW.run]];
-const FADE_TABLE = [[0, FADE_WINDOW.standing], [MOVE.idleBelow, FADE_WINDOW.standing], [MOVE.walkSpeed, FADE_WINDOW.walking],
-                    [3.2, FADE_WINDOW.running], [MOVE.sprintSpeed, FADE_WINDOW.running]];
+function movementTable(standing, walking, running) {
+    return [[0, standing], [MOVE.idleBelow, standing], [MOVE.walkSpeed, walking],
+            [MOVE_WINDOW.runSpeed, running], [MOVE.sprintSpeed, running]];
+}
+const MOVE_TABLE = movementTable(1, MOVE_WINDOW.walk, MOVE_WINDOW.run);
+const FACE_TABLE = movementTable(FACE.windows.standing, FACE.windows.walking, FACE.windows.running);
+const FADE_TABLE = movementTable(FADE_WINDOW.standing, FADE_WINDOW.walking, FADE_WINDOW.running);
 
 /**
  * Green-window width (ms).
@@ -45,8 +49,8 @@ const FADE_TABLE = [[0, FADE_WINDOW.standing], [MOVE.idleBelow, FADE_WINDOW.stan
 export function windowMs(o) {
     const base = interp(WINDOW_MS, Math.max(0, Number(o.distance) || 0));
     const speed = Math.max(0, Number(o.speed) || 0);
-    const style = o.style === 'fadeaway' ? 'fadeaway' : 'normal';
-    const move = style === 'fadeaway' ? interp(FADE_TABLE, speed) : interp(MOVE_TABLE, speed);
+    const table = o.style === 'faceaway' ? FACE_TABLE : o.style === 'fadeaway' ? FADE_TABLE : MOVE_TABLE;
+    const move = interp(table, speed);
     const diff = Object.hasOwn(DIFFICULTY_WINDOW, o.difficultyId || '') ? DIFFICULTY_WINDOW[o.difficultyId] : DIFFICULTY_WINDOW.normal;
     return Math.max(MIN_WINDOW_MS, base * move * diff * (o.assist === true ? ASSIST_WINDOW : 1));
 }
@@ -88,6 +92,17 @@ export function fadeTimeline(speed, turnAmount) {
              recoverEnd: land + FADE.land + FADE.recover, end: land + FADE.land + FADE.recover };
 }
 
+/** Faceaway has no braking step, even at a sprint. The pose and meter share this timeline. */
+export function faceTimeline(level, turnAmount, speed) {
+    const turnTime = lerp(FACE.turnMin, FACE.turnMax, clamp(turnAmount / (Math.PI / 2) - 1, 0, 1));
+    const takeoff = turnTime * FACE.takeoffAt;
+    const release = turnTime + FACE.releaseAfterTurn + FACE.releasePerLevel * level;
+    const land = takeoff + FACE.airTime + FACE.airPerLevel * level;
+    const end = land + FACE.land + FACE.recover + FACE.deepRecover * Math.max(0, level - 1);
+    return Object.freeze({ gait: gaitOf(speed), brake: 0, turnStart: 0, turnTime, turnEnd: turnTime,
+                           gatherStart: 0, gatherEnd: Math.min(takeoff, FADE.gather), takeoff, release, land, end });
+}
+
 /**
  * Resolve a normal gather before takeoff. Test cheap approach limits before sampling
  * the rig. The hoop prediction is frozen at the press, even if the player releases late.
@@ -126,15 +141,19 @@ export function planDrive(o, ctx, measure, track) {
 }
 
 /**
- * @param {{ anim: 'formF'|'clip'|'fadeaway'|'layup'|'dunk', drive?: object, style?: string, speed?: number, distance: number, category: string,
+ * @param {{ anim: 'formF'|'clip'|'fadeaway'|'faceaway'|'layup'|'dunk', face?: object, drive?: object, style?: string, speed?: number, distance: number, category: string,
  *           clipRelease?: number, clipDuration?: number, turn?: {sign:number, amount:number}, difficultyId?: string,
  *           assist?: boolean }} o
  */
 export function planShot(o) {
     const speed = Math.max(0, Number(o.speed) || 0);
-    const style = o.anim === 'fadeaway' ? 'fadeaway' : 'normal';
-    let tIdeal, tMin, end, fade = null;
-    if (o.anim === 'layup' || o.anim === 'dunk') {
+    const style = o.anim === 'fadeaway' || o.anim === 'faceaway' ? o.anim : 'normal';
+    let tIdeal, tMin, end, fade = null, face = null;
+    if (o.anim === 'faceaway') {
+        const timeline = faceTimeline(o.face.level, o.face.turn.amount, speed);
+        face = Object.freeze({ ...o.face, timeline });
+        tIdeal = timeline.release; tMin = timeline.takeoff; end = timeline.end;
+    } else if (o.anim === 'layup' || o.anim === 'dunk') {
         tMin = tIdeal = o.drive.contact; end = o.drive.end;
     } else if (o.anim === 'fadeaway') {
         fade = fadeTimeline(speed, o.turn ? o.turn.amount : Math.PI);
@@ -148,7 +167,7 @@ export function planShot(o) {
     }
     const win = windowMs({ distance: o.distance, style, speed, difficultyId: o.difficultyId, assist: o.assist });
     const tFill = tIdeal / METER.idealFrac;
-    return Object.freeze({ ...(o.drive && { drive: Object.freeze(o.drive) }), anim: o.anim, style, category: o.category, speed, gait: gaitOf(speed), distance: o.distance,
+    return Object.freeze({ ...(face && { face }), ...(o.drive && { drive: Object.freeze(o.drive) }), anim: o.anim, style, category: o.category, speed, gait: gaitOf(speed), distance: o.distance,
                            tIdeal, tMin, tFill, end, windowMs: win, half: win / 2000, idealFrac: METER.idealFrac,
                            release: tIdeal, fade: fade && Object.freeze(fade), turn: o.turn ? Object.freeze({ ...o.turn }) : null });
 }
@@ -186,7 +205,7 @@ export function errorWeight(n) {
 }
 
 /**
- * @param {number} n @param {{ style?: string, turnSign?: number }} [ctx]
+ * @param {number} n @param {{ style?: string, turnSign?: number, lean?: 'L'|'R' }} [ctx]
  * @returns {{ w: number, along: number, angleDeg: number, momentum: number, lateral: number }}
  */
 export function launchError(n, ctx = {}) {
@@ -195,7 +214,8 @@ export function launchError(n, ctx = {}) {
     return Object.freeze({
         w, along: s * ERROR.alongPerW * w * sens, angleDeg: s * ERROR.anglePerW * w * sens,
         momentum: Math.min(ERROR.momentumMax, ERROR.momentumPerW * w * sens),
-        lateral: fade ? (ctx.turnSign < 0 ? -1 : 1) * ERROR.fadeLateralPerW * w : 0
+        lateral: ctx.style === 'faceaway' ? (ctx.lean === 'L' ? -1 : 1) * FACE.lateralPerW * w :
+                 fade ? (ctx.turnSign < 0 ? -1 : 1) * ERROR.fadeLateralPerW * w : 0
     });
 }
 

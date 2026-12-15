@@ -1,7 +1,7 @@
 /* FunReminder Basketball V2 · audio/shotEvents.js (Phase 11). Pure ES module (no DOM, no clock): turns ONE court's
  * shot lifecycle into the normalised audio events of audio/soundDirector.js, frame by frame.
  *
- * Native lifecycle events reused (core/shotLifecycle.js): shot:release, ball:contact, shot:result.
+ * Native lifecycle events reused (core/shotLifecycle.js): shot:takeoff, shot:takeoff-cancel, shot:release, ball:contact, shot:result.
  * Added for audio (Phase 11, also in shotLifecycle.js): ball:net (first net touch, timestamped) and
  * frame:begin / frame:end (the simulation-time bracket of one frame() call).
  *
@@ -47,7 +47,7 @@ export function predictTrace(lc) {
 
 /**
  * @param {Object} lc a court's shot lifecycle
- * @param {{ release(o), frame(ballId, t0), events(list), cancel(ballId) }} sink
+ * @param {{ takeoff?(p), cancelTakeoff?(p), release(o), frame(ballId, t0), events(list), cancel(ballId) }} sink
  * @param {{ predict?: boolean }} [opts]
  * @returns {() => void} detach
  */
@@ -55,12 +55,15 @@ export function attachShotEvents(lc, sink, opts = {}) {
     const offs = [];
     let batch = null;
     const push = e => { if (batch) batch.push(e); else sink.events([e]); };
+    // Takeoff is an attempt, not a release. It can still be cancelled.
+    offs.push(lc.on('shot:takeoff', p => sink.takeoff?.(p)));
+    offs.push(lc.on('shot:takeoff-cancel', p => sink.cancelTakeoff?.(p)));
     offs.push(lc.on('shot:release', p => {
         const st = lc.state, pos = lc.position;
         const point = st ? { x: st.p.x, y: st.p.y, z: st.p.z } : null;
         const trace = opts.predict === false ? [] : predictTrace(lc);
         sink.release({ ballId: p.releaseId, trace, point, positionId: p.positionId,
-                       category: shotCategory({ category: pos && pos.category, point }) });
+                       category: p.finish || shotCategory({ category: pos && pos.category, point }) });
     }));
     offs.push(lc.on('frame:begin', p => { batch = []; sink.frame(p.releaseId, p.t0); }));
     offs.push(lc.on('frame:end', () => { const b = batch; batch = null; if (b && b.length) sink.events(b); }));

@@ -12,10 +12,20 @@
  * viewport (fixed, safe-area padded) with a visible exit button. Leaving restores layout, page scroll and focus, and
  * exits the real fullscreen only if this screen entered it.
  */
+// Reserve the folded column's width, including the longer fullscreen label.
+const COMPACT_CSS = `
+  .hoop3d .h3-in{--fold-width:96px}
+  .hoop3d.fs .h3-in{--fold-width:112px}
+  .hoop3d .h3-panel.collapsed{width:var(--fold-width)}
+  .hoop3d .h3-msg.h3-folded{left:calc(8px + var(--fold-width) + 6px);right:10px;width:auto;transform:none;align-items:flex-start;top:34px;gap:4px}
+  .hoop3d .h3-msg .court-status,.hoop3d .h3-msg .court-say{font-size:11px;white-space:nowrap;text-align:left;display:block;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .hoop3d.fs .h3-msg .court-status,.hoop3d.h3-drive .h3-msg .court-status{white-space:normal;border-radius:12px}
+  .hoop3d .h3-msg .court-say{max-height:28px;padding-top:3px;padding-bottom:3px}
+`;
 const CSS = `
 .hoop3d{--h3-bg:#040507;--h3-panel:rgba(14,16,20,.74);--h3-line:rgba(255,255,255,.09);--h3-text:#e9ecef;--h3-muted:#9aa3ad;--h3-accent:#ff7a2f;
   position:absolute;inset:0;background:var(--h3-bg);color:var(--h3-text);overflow:hidden;font:500 13px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  touch-action:none;user-select:none;-webkit-user-select:none;contain:layout paint}
+  touch-action:none;user-select:none;-webkit-user-select:none;contain:layout paint;container:hoop-court / inline-size}
 .hoop3d *{box-sizing:border-box}
 .hoop3d .h3-gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .hoop3d .h3-gl canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
@@ -75,9 +85,12 @@ const CSS = `
 .hoop3d .hoop-power{z-index:3;top:64px;transform:none}
 .hoop3d .h3-debug{position:absolute;right:8px;bottom:8px;margin:0;max-width:min(380px,48%);max-height:46%;overflow:hidden;z-index:6;pointer-events:none;
   font:10px/1.3 ui-monospace,monospace;color:#d6f5d6;background:rgba(0,0,0,.66);padding:5px 7px;border-radius:6px;white-space:pre-wrap}
-.hoop3d .h3-exit{position:absolute;top:10px;right:10px;z-index:5;display:none}
-.hoop3d.fs .h3-exit{display:inline-flex;align-items:center}
-.hoop3d.fs .h3-hint{right:132px}
+/* The meter normally positions feedback inline above the player. A drive puts that spot on the rim.
+   Keep the status live region and alarms visible. Only the hint and ordinary Roo chatter yield. */
+.hoop3d.h3-drive .h3-msg{z-index:3} /* above the moving ball label and score banner */
+.hoop3d.h3-drive .h3-msg .court-status,.hoop3d.h3-drive .h3-msg .court-say.alarm{background-color:rgba(14,16,20,.96)}
+.hoop3d.h3-drive .h3-hint,.hoop3d.h3-drive .h3-msg .court-say:not(.alarm){visibility:hidden}
+.hoop3d.h3-drive .h3-fb{inset:12px 14px auto auto!important;transform:none;font-size:clamp(14px,3.6cqw,17px)}
 .hoop3d.fs #hoopSkip,.hoop3d.fs #hoopEdit{display:none}
 .hoop3d.fs-css{position:fixed;inset:0;z-index:2147483000;border-radius:0;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
@@ -94,12 +107,9 @@ const CSS = `
 .hoop3d .h3-panel.collapsed{top:34px;bottom:auto;left:8px;right:auto;max-width:none;padding:5px;border-radius:12px}
 .hoop3d .h3-panel.collapsed .h3-row-top,.hoop3d .h3-panel.collapsed .h3-row-view{flex-direction:column;align-items:stretch;gap:5px}
 .hoop3d .h3-panel.collapsed .h3-btn{min-height:30px;padding:0 9px;font-size:12px}
-/* small screens: the messages start right of the folded buttons and stay on one line each, so the board stays visible */
-@media (max-width:640px){
-  .hoop3d:has(.h3-panel.collapsed) .h3-msg{left:104px;right:58px;width:auto;transform:none;align-items:flex-start;top:32px;gap:4px}
-  .hoop3d .h3-msg .court-status,.hoop3d .h3-msg .court-say{font-size:11px;white-space:nowrap;text-align:left;display:block;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-  .hoop3d .h3-msg .court-say{max-height:28px;padding-top:3px;padding-bottom:3px}
-}
+/* Older browsers use the viewport. A narrow court on a wide page uses the same rules. */
+@media (max-width:640px){${COMPACT_CSS}}
+@container hoop-court (max-width:640px){${COMPACT_CSS}}
 `;
 function injectCss() {
     if (document.getElementById('hoop3d-style')) return;
@@ -119,7 +129,7 @@ export function createScreen3d(stage, o) {
     const gl = el('div', 'h3-gl'); inner.appendChild(gl);
     const hud = el('div', 'h3-hud'); hud.setAttribute('aria-hidden', 'false'); inner.appendChild(hud);
     const stats = el('div', 'h3-stats'); stats.setAttribute('aria-hidden', 'true'); hud.appendChild(stats);
-    const hint = el('div', 'h3-hint', 'WASD move · Shift sprint · hold Space, let go in the green · G fadeaway · Esc cancels · Enter shoots for you');
+    const hint = el('div', 'h3-hint', 'WASD move · Shift sprint · hold Space, let go in the green · N/M + Space fadeaway · Esc cancels · Enter shoots for you');
     hint.setAttribute('aria-hidden', 'true'); hud.appendChild(hint);
     const msg = el('div', 'h3-msg'); hud.appendChild(msg);
     // Phase 18: a short note ("Shot cancelled") and the neutral zone around the grabbed ball (release there = cancel)
@@ -146,17 +156,12 @@ export function createScreen3d(stage, o) {
     btnFree.title = 'Drag the court to look around; the camera keeps following the player';
     const btnShooter = el('button', 'h3-btn', 'To shooter'); btnShooter.type = 'button'; btnShooter.id = 'hoopToShooter'; btnShooter.hidden = true;
     btnShooter.title = 'Put the camera back behind the player';
-    // Phase 15: the shooting style, offered only in Free View for two- and three-point spots (the court decides)
-    const btnStyle = el('button', 'h3-btn', 'Fadeaway'); btnStyle.type = 'button'; btnStyle.id = 'hoopFadeaway'; btnStyle.hidden = true;
-    btnStyle.setAttribute('aria-pressed', 'false');
-    btnStyle.title = 'Shooting style (G): turnaround fadeaway. Off = the normal shot (Form F). Changes apply from the next attempt';
-    rowView.appendChild(btnFree); rowView.appendChild(btnShooter); rowView.appendChild(btnStyle); panel.appendChild(rowView);
+    rowView.appendChild(btnFree); rowView.appendChild(btnShooter); panel.appendChild(rowView);
     const rowShot = el('div', 'h3-row'); panel.appendChild(rowShot);
     const rowGame = el('div', 'h3-row'); panel.appendChild(rowGame);
     const rowPlay = el('div', 'h3-row'); panel.appendChild(rowPlay);
     inner.appendChild(panel);
     const statsBox = el('div', 'h3-statsbox'); inner.appendChild(statsBox);
-    const btnExit = el('button', 'h3-btn h3-exit', 'Exit fullscreen'); btnExit.type = 'button'; inner.appendChild(btnExit);
     const slots = { shot: rowShot, game: rowGame, play: rowPlay, msg, stats: statsBox, hud };
 
     let ac = null;
@@ -169,6 +174,7 @@ export function createScreen3d(stage, o) {
     function setFs(mode) {
         const was = fs; fs = mode;
         root.classList.toggle('fs', !!mode); root.classList.toggle('fs-css', mode === 'css');
+        btnFs.classList.toggle('h3-exit', !!mode);
         btnFs.classList.toggle('on', !!mode); btnFs.setAttribute('aria-pressed', mode ? 'true' : 'false');
         btnFs.textContent = mode ? 'Exit fullscreen' : 'Fullscreen';
         const on1 = m => m === 'api' || m === 'css';                    // 'pending' is not fullscreen yet
@@ -227,13 +233,13 @@ export function createScreen3d(stage, o) {
             if (fs === 'css') { e.preventDefault(); e.stopPropagation(); setFs(null); }
         }, { capture: true });
         on(btnFs, 'click', () => { if (fs) exitFullscreen(); else enterFullscreen(); });
-        on(btnExit, 'click', exitFullscreen);
         on(btnBack, 'click', () => { try { o.onBack && o.onBack(); } catch (e) {} });
         on(btnFree, 'click', () => { try { o.onFreeView && o.onFreeView(btnFree.getAttribute('aria-pressed') !== 'true'); } catch (e) {} });
         on(btnShooter, 'click', () => { try { o.onToShooter && o.onToShooter(); } catch (e) {} });
-        on(btnStyle, 'click', () => { try { o.onShotStyle && o.onShotStyle(btnStyle.getAttribute('aria-pressed') !== 'true'); } catch (e) {} });
+
         on(btnFold, 'click', () => {
             const c = panel.classList.toggle('collapsed');
+            msg.classList.toggle('h3-folded', c);
             btnFold.textContent = c ? 'Controls ▸' : 'Controls ▾'; btnFold.setAttribute('aria-expanded', c ? 'false' : 'true');
         });
         // keys typed in the panel never reach the court's shooting keys
@@ -287,13 +293,6 @@ export function createScreen3d(stage, o) {
         },
         get cancelZoneShown() { return cancelEl.classList.contains('on'); },
         get freeViewButton() { return btnFree; },
-        /** Phase 15: { shown, on, locked } (locked: this attempt still plays the other style) */
-        setShotStyle(st) {
-            btnStyle.hidden = !st.shown;
-            btnStyle.setAttribute('aria-pressed', st.on ? 'true' : 'false');
-            btnStyle.textContent = st.locked ? (st.on ? 'Fadeaway · next' : 'Normal · next') : 'Fadeaway';
-        },
-        get styleButton() { return btnStyle; },
         setHint(text) { if (hint.textContent !== text) hint.textContent = text || ''; },
         /** Phase 13: { text, title, source, license } or null; links open in a new tab */
         setCredit(c) {
@@ -321,7 +320,7 @@ export function createScreen3d(stage, o) {
         unmount() {
             const was = fs;
             if (was === 'api' || was === 'pending') exitFullscreen();          // only what this screen entered
-            if (fs) { fs = null; root.classList.remove('fs', 'fs-css'); restorePage(); try { o.onFullscreen && o.onFullscreen(false); } catch (e) {} }
+            if (fs) setFs(null);
             if (ac) ac.abort(); ac = null;
             this.restoreAll();
             if (root.parentNode) root.parentNode.removeChild(root);

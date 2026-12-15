@@ -4,6 +4,8 @@
  * Owns one ball, the fixed-step stepper and a scorer. The host feeds real frame time to frame(); everything
  * else runs on SIMULATION time (state.t, which restarts at 0 on every release), so results do not depend on
  * the frame rate. Events (synchronous, payloads frozen):
+ *   shot:takeoff { attemptId, style } and shot:takeoff-cancel { attemptId } are pre-release
+ *   drive cues only. Neither reserves a release ID or creates a scoring attempt.
  *   Immersive drives optionally carry finish ('layup' or 'dunk') on release and result.
  *   The scorer still decides kind (including bank) and the takeoff category still decides points.
  *   'shot:release' { releaseId, positionId, v0, w0, assistUsed, t }
@@ -58,6 +60,8 @@ export function createShotLifecycle(opts = {}) {
             listeners.get(type).add(fn);
             return () => listeners.get(type).delete(fn);
         },
+        takeoff(attemptId, style) { emit('shot:takeoff', { attemptId, style }); },
+        cancelTakeoff(attemptId) { emit('shot:takeoff-cancel', { attemptId }); },
         release, frame, resolveNow
     };
     // views of the ACTIVE shot (null/0 before the first release)
@@ -81,7 +85,7 @@ export function createShotLifecycle(opts = {}) {
     function publish(sh, r) {
         const m = sh.meta;                       // captured and validated by release(); publish() cannot throw on it
         const payload = Object.freeze({ releaseId: sh.id, made: r.made, kind: r.kind, reason: r.reason,
-            ...(m.finish && { finish: m.finish }), points: r.made ? m.points : 0,
+            style: m.style, ...(m.finish && { finish: m.finish }), points: r.made ? m.points : 0,
             positionId: m.positionId, distance: m.distance, rimContacts: r.rimContacts,
             boardContacts: r.boardContacts, netTouched: r.netTouched,
             perfectSwish: r.made === true && r.rimContacts === 0 && r.boardContacts === 0, t: r.t });
@@ -148,11 +152,13 @@ export function createShotLifecycle(opts = {}) {
             if (pos.id != null && typeof pos.id !== 'string') throw new Error('release: position id must be a string');
         }
         // scoring metadata is captured NOW, before anything is superseded, so publish() never reads the caller's object again
+        const finish = o.finish === 'dunk' || o.finish === 'layup' ? o.finish : undefined;
+        const style = finish || (o.style === 'fade' || o.style === 'face' ? o.style : 'jump');
         const meta = Object.freeze(pos
-            ? { finish: o.finish === 'dunk' || o.finish === 'layup' ? o.finish : undefined,
+            ? { finish, style,
                 points: CATEGORIES[pos.category].points, positionId: pos.id ?? null,
                 distance: Number.isFinite(pos.distance) ? pos.distance : NaN }
-            : { points: 0, positionId: null, distance: NaN });
+            : { style, points: 0, positionId: null, distance: NaN });
         const point = o.point || (pos && pos.release);
         if (!point) throw new Error('release: need a position or a point');
         if (!isFiniteVec(o.velocity)) throw new Error('release: velocity must be a finite vector');
@@ -171,7 +177,7 @@ export function createShotLifecycle(opts = {}) {
         }
         nextId = next.id; shot = next;
         if (track) track.pose(lc.world, 0);
-        emit('shot:release', { ...(meta.finish && { finish: meta.finish }), releaseId: next.id, positionId: meta.positionId, v0, w0, assistUsed: o.assistUsed === true, t: 0 });
+        emit('shot:release', { style, ...(meta.finish && { finish: meta.finish }), releaseId: next.id, positionId: meta.positionId, v0, w0, assistUsed: o.assistUsed === true, t: 0 });
         return next.id;
     }
     /** Feed real elapsed time (s). Returns advance()'s { steps, alpha, dropped }. */

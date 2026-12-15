@@ -44,7 +44,7 @@ export function shotVelocity(o) {
         s = Math.max(s0 * 0.7, Math.min(s0 * 1.3, s));
     }
     let v = build(ux, uz, th, s);
-    // lateral miss at the rim: a yaw about +y (positive lateral = toward +z of the shot's left-hand side)
+    // Positive yaw in the x,z plane points right (-uz, ux). A faceaway misses toward its lean.
     const dist = Math.hypot(p.x, p.z) || 1, yaw = (e.lateral || 0) / dist;
     if (yaw) { const c = Math.cos(yaw), sn = Math.sin(yaw), x = v.x * c - v.z * sn, z = v.x * sn + v.z * c; v = { x, y: v.y, z }; }
     const c = o.carrier || { x: 0, z: 0 }, k2 = e.momentum || 0;

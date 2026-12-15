@@ -53,8 +53,8 @@ test('LIVE manifest: every commentary line has one enabled-flagged file entry, a
     assert.deepEqual(com.map(f => f.id).sort(), [...ids].sort());
     for (const f of LIVE.files) assert.equal(typeof f.enabled, 'boolean');
     for (const l of lines) {
-        assert.ok(['release', 'score', 'air_ball', 'miss'].includes(l.trigger), l.id);
-        assert.ok(l.categories.length > 0 && l.categories.every(c => ['free_throw', 'two', 'three', 'logo', 'full_court'].includes(c)), l.id);
+        assert.ok(['takeoff', 'release', 'score', 'air_ball', 'miss'].includes(l.trigger), l.id);
+        assert.ok(l.categories.length > 0 && l.categories.every(c => ['free_throw', 'two', 'three', 'logo', 'full_court', 'dunk', 'layup'].includes(c)), l.id);
         assert.ok(l.delay === 'now' || l.delay === 'late', l.id);
         for (const t of l.next || []) { assert.equal(l.trigger, 'release', l.id + ' only release lines link'); assert.ok(ids.has(t), l.id + ' -> ' + t); assert.notEqual(lines.find(x => x.id === t).trigger, 'release', t); }
     }
@@ -637,4 +637,41 @@ test('P12 review: a manifest arriving mid-flight swaps the tables only; the firs
     g.setManifest(MANIFEST);
     const b = relOut(g.release(2, { trace: [], category: 'two', audioT: 20 }));
     assert.notDeepEqual(a, b);
+});
+
+test('drive commentary follows takeoff and the actual result, once each, including a cancelled plant', () => {
+    const rows = ['dunk', 'layup'].flatMap(category => ['takeoff', 'score', 'miss'].map(trigger => ({
+        id: category + '_' + trigger, categories: [category], trigger, delay: 'now'
+    })));
+    const manifest = { ...MANIFEST, files: [...MANIFEST.files, ...rows.map(({ id }) => ({
+        id, bus: 'commentary', file: 'commentary/' + id + '.wav', duration: 1, enabled: true
+    }))], commentary: { ...MANIFEST.commentary, lines: [...MANIFEST.commentary.lines, ...rows] } };
+    for (const category of ['dunk', 'layup']) {
+        for (const result of ['score', 'miss']) {
+            const { d } = make({ manifest });
+            assert.deepEqual(files(d.takeoff(7, category, 10)), [category + '_takeoff']);
+            assert.deepEqual(d.takeoff(7, category, 10), []);
+            assert.deepEqual(d.release(1, { category, audioT: 10.3 }), []);
+            if (result === 'miss') assert.ok(!files(d.process([E('floor', 0.1, 3)], 10.4)).includes(category + '_miss'));
+            const event = E(result, 0.2, 4);
+            assert.deepEqual(files(d.process([event], 10.5)).filter(id => id.startsWith(category)), [category + '_' + result]);
+            assert.deepEqual(files(d.process([event], 10.5)), []);
+        }
+        const { d, st } = make({ manifest });
+        const [plant] = plays(d.takeoff(8, category, 12));
+        assert.deepEqual(d.cancelTakeoff(9, 12.1), []);
+        assert.ok(d.cancelTakeoff(8, 12.1).some(c => c.op === 'stop' && c.key === plant.key));
+        st.talk = false;
+        assert.deepEqual(d.takeoff(9, category, 13), []);
+    }
+});
+
+test('missing drive files keep the two-point release and result pool', () => {
+    for (const category of ['dunk', 'layup']) {
+        const { d } = make({ manifest: MANIFEST, lineSeq: [0, 0] });
+        assert.deepEqual(d.takeoff(9, category, 9.6), []);
+        const ordinary = make({ manifest: MANIFEST, lineSeq: [0, 0] }).d;
+        const events = [E('score', 0.6, 3)];
+        assert.deepEqual(files(run(d, [], events, { category })), files(run(ordinary, [], events)));
+    }
 });

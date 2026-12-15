@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createShotFlow } from '../../web/js/basketball/immersive/shotFlow3d.js';
 import { DRIVE } from '../../web/js/basketball/immersive/shotTuning.js';
-import { planDrive, planShot, evaluateRelease, launchError } from '../../web/js/basketball/immersive/shotTiming.js';
+import { advanceRim } from '../../web/js/basketball/immersive/court3d.js';
+import { faceAtPress, faceLevel, ZONES } from '../../web/js/basketball/immersive/shotZone.js';
+import { playArea } from '../../web/js/basketball/immersive/playerMotion.js';
+import { planDrive, planShot, faceTimeline, windowMs, evaluateRelease, launchError } from '../../web/js/basketball/immersive/shotTiming.js';
 import { shotVelocity } from '../../web/js/basketball/immersive/shotError.js';
 import { createShotLifecycle } from '../../web/js/basketball/core/shotLifecycle.js';
 import { createMovingHoop, hoopTrack } from '../../web/js/basketball/core/movingHoop.js';
@@ -29,7 +32,7 @@ async function loadRig() {
 const rig = await loadRig();
 const noop = () => {};
 function court() {
-    const lc = createShotLifecycle(), events = [], results = [];
+    const lc = createShotLifecycle(), events = [], results = [], log = [];
     lc.on('shot:release', e => events.push(e));
     lc.on('shot:result', e => results.push(e));
     const solve = createSolver(lc.world.params, releaseSpin);
@@ -37,7 +40,7 @@ function court() {
         lc, world: lc.world, solveFrom: (p, spot) => { assert.notEqual(flow.attempt?.plan.anim, 'dunk'); return solve(p, spot); }, rigBall: new Vector3(), player: rig,
         hooks: { reduced: () => false, canAim: () => true, ballInNet: () => false, status: noop },
         screen: { toast: noop }, meter: { start: noop, set: noop, result: noop, hide: noop },
-        trace: noop, paintHint: noop, startLoop: noop, draw: noop, placeMarks: noop, placePlayer: noop,
+        trace: s => log.push(s), paintHint: noop, startLoop: noop, draw: noop, placeMarks: noop, placePlayer: noop,
         moveInput: () => ({}), isHeld: () => true, rollPrank: () => false, abortPrank: noop,
         stepBanner: noop, clearBanner: noop, clearCelebration: noop
     };
@@ -71,7 +74,7 @@ function court() {
         assert.equal(events.length, results.length);
         return lc.result;
     }
-    return { flow, lc, approach, fire, finish, events, results };
+    return { flow, lc, deps, log, approach, fire, finish, events, results };
 }
 
 test('20C rejects a poor approach before IK and checks reach before takeoff', () => {
@@ -203,6 +206,132 @@ test('20C layup solver covers a full moving-hoop cycle at six approach angles', 
             assert.ok(sol?.result.made, 'phase ' + i + '/40 at ' + deg + ' deg');
         }
     }
+});
+
+
+test('20C the head sets the 90 degree threshold and the feet set the inclusive logo limit', () => {
+    const area = playArea(), spot = { x: 5, z: 0 };
+    const face = (heading, z = 0, x = spot.x) => faceAtPress({ x, z: 0 }, { x, z }, heading, RIM.centre, area);
+    assert.equal(face(0), null);
+    assert.equal(face(Math.PI), null);
+    assert.equal(face(0, -0.01), null);
+    assert.ok(face(0, 0.01));
+    assert.ok(face(0.001));
+    assert.ok(face(Math.PI - 0.001));
+    assert.equal(face(-0.001), null);
+    assert.ok(face(Math.PI / 2, 0, ZONES.logoFrom));
+    assert.equal(face(Math.PI / 2, 0, ZONES.logoFrom + 0.001), null);
+    assert.equal(faceAtPress(spot, spot, 0, { x: 0, z: 0.1 }, area), null);
+    assert.ok(faceAtPress(spot, spot, 0, { x: 0, z: -0.1 }, area));
+});
+
+test('20C shortest turn, opposite lean, sideline and 180 degree tie choose real landing room', () => {
+    const area = playArea();
+    function pick(x, z, delta) {
+        const spot = { x, z };
+        return faceAtPress(spot, spot, Math.atan2(-x, -z) - delta, RIM.centre, area);
+    }
+    for (const sign of [1, -1]) {
+        const f = pick(4, 0, sign * 2);
+        assert.equal(f.turn.sign, sign);
+        assert.ok(Math.abs(f.turn.amount - 2) < 1e-10);
+        assert.equal(f.lean, sign > 0 ? 'R' : 'L');
+        assert.equal(f.leanBy, 'turn');
+        const z = sign * area.maxZ;
+        const near = pick(4, z, -sign * 2);
+        assert.equal(near.leanBy, 'sideline');
+        assert.equal(near.lean, f.lean);
+        assert.ok(near.room > 1);
+        const tie = pick(4, z, Math.PI);
+        assert.equal(tie.turn.sign, sign);
+        assert.equal(tie.lean, near.lean);
+    }
+    const corner = pick(area.minX, area.maxZ, 2);
+    assert.ok(corner.room >= 0 && corner.room < 1e-9);
+});
+
+test('20C continuous faceLevel, immediate turn, face timing and difficulty windows', () => {
+    assert.equal(faceLevel(0), 0);
+    assert.equal(faceLevel(6.75), 0);
+    assert.equal(faceLevel(8.3), 1);
+    assert.equal(faceLevel(ZONES.logoFrom), 2);
+    for (let d = 0; d < 11; d += 0.001) {
+        const diff = faceLevel(d + 0.001) - faceLevel(d);
+        assert.ok(diff >= 0 && diff < 0.002);
+    }
+    for (const [speed, factor] of [[0, 0.55], [1.6, 0.45], [5, 0.35]]) {
+        const tl = faceTimeline(2, Math.PI, speed);
+        assert.equal(tl.brake, 0);
+        assert.equal(tl.turnStart, 0);
+        assert.equal(tl.takeoff, 0.18);
+        assert.ok(Math.abs(tl.release - 0.48) < 1e-10 && tl.land > tl.release && tl.end > tl.land);
+        const opts = { style: 'faceaway', distance: 5, speed };
+        assert.equal(windowMs(opts), windowMs({ distance: 5 }) * factor);
+        assert.ok(windowMs({ ...opts, difficultyId: 'hard' }) < windowMs(opts));
+    }
+});
+
+test('20C lateral launch error follows the lean, keeping carrier momentum', () => {
+    for (const lean of ['L', 'R']) {
+        const error = launchError(-2, { style: 'faceaway', lean });
+        const v = shotVelocity({ make: { x: -5, y: 6, z: 0 }, point: { x: 5, y: 2.2, z: 0 },
+            error, carrier: { x: 1, z: 0 }, params: createShotLifecycle().world.params, spin: releaseSpin });
+        assert.equal(Math.sign(v.velocity.z), lean === 'L' ? 1 : -1);
+        assert.ok(v.momentum.x > 0);
+        assert.equal(Math.abs(launchError(0, { style: 'faceaway', lean }).lateral), 0);
+    }
+});
+
+test('20C real rig locks face, straight and turnaround combos at press, keeps the clips beyond the line', () => {
+    for (const [x, heading, combo, anim, style] of [[5, 1.2, false, 'faceaway', 'face'], [5, -1.57, true, 'fadeaway', 'fade'],
+        [5, 1.2, true, 'fadeaway', 'fade'], [5, -1.57, false, 'formF', 'jump'], [12, 1.2, false, 'clip', 'jump']]) {
+        const c = court();
+        c.flow.loco.place({ x, z: 0 }, heading);
+        for (let i = 0; i < 36; i++) c.flow.stepShot(1 / 60);
+        c.deps.fadeHeld = () => combo;
+        const a = c.fire();
+        assert.equal(a.plan.anim, anim);
+        if (anim === 'faceaway') {
+            assert.equal(a.plan.release, a.plan.face.timeline.release);
+            assert.ok(c.log.some(s => s.includes('faceaway stand-in')));
+            assert.ok(a.point.y > 1.6);
+        }
+        if (combo) assert.equal(a.plan.turn.amount === 0, heading < 0);
+        assert.equal(c.events[0].style, style);
+        assert.equal(c.finish().style, style);
+    }
+});
+
+test('20C drive cues fire once at plant and result, aborted takeoff has no scoring release', () => {
+    for (const [speed, style] of [['walk', 'layup'], ['sprint', 'dunk']]) {
+        const c = court(), order = [];
+        for (const name of ['takeoff', 'release', 'result']) c.lc.on('shot:' + name, e => order.push([name, e.style]));
+        c.approach(speed === 'walk' ? 3.4 : 5, 0, speed);
+        c.fire();
+        assert.equal(c.finish().finish, style);
+        assert.deepEqual(order, [['takeoff', style], ['release', style], ['result', style]]);
+    }
+    const c = court(), cues = [];
+    c.lc.on('shot:takeoff', e => cues.push(e.attemptId));
+    c.lc.on('shot:takeoff-cancel', e => cues.push(-e.attemptId));
+    c.approach(5, 0);
+    c.flow.pressShot(0, { from: 'debug' });
+    for (let i = 0; i < 6; i++) c.flow.stepShot(0.1);
+    c.flow.cancelShot('escape');
+    assert.deepEqual(cues, [1, -1]);
+    assert.equal(c.events.length + c.results.length, 0);
+});
+
+test('20C loads reach the visual spring at 480 Hz including fractional frames, and tolerate the old spring', () => {
+    const load = { hands: 2, phase: 'hang', point: RIM.centre, force: { x: 0, y: -750, z: 0 } };
+    let steps = 0, hangs = 0, carry = 0;
+    const spring = { step(h) { assert.equal(h, 1 / 480); steps++; },
+        hang(l, h) { assert.equal(l, load); assert.equal(h, 1 / 480); hangs++; } };
+    for (let i = 0; i < 144; i++) carry = advanceRim(spring, load, 1 / 144, carry);
+    assert.deepEqual([steps, hangs], [480, 480]);
+    advanceRim(spring, null, 1 / 60);
+    assert.deepEqual([steps, hangs], [488, 480]);
+    advanceRim({ step: noop }, load, 1 / 60);
 });
 
 // Paired trials, not a prediction of human accuracy. Freeze each real release pose,

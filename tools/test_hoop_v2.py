@@ -3025,24 +3025,29 @@ def s_cancel_meter(ctx):
     ck('released early, then Esc before the ball left the hands (%s): cancelled, nothing counted' % st, st == 'windup' and counted(page) == c0
        and page.evaluate('window.__hoop.court3d.cancels') == k0 + 2)
     # the fadeaway: Esc during the turn cancels; after the release nothing cancels
-    ready3d(page); page.select_option('#hoopPos', 'mid_range'); page.wait_for_timeout(200); page.evaluate("window.__hoop.court3d.setShotStyle('fadeaway')"); page.wait_for_timeout(150); page.evaluate(REFOLD)
+    ready3d(page); page.select_option('#hoopPos', 'mid_range'); page.wait_for_timeout(200); page.evaluate(REFOLD)
+    page.focus('#hoopStage')
+    page.evaluate("window.__hoop.court3d.placePlayer(4.9, 0, Math.PI / 2)")
+    page.keyboard.down('n')
     ready3d(page); c0 = counted(page); a0 = audio_mark(page)
     page.evaluate("document.getElementById('hoopStage').focus({ preventScroll: true })")
     page.keyboard.down('Space'); page.wait_for_timeout(250); hint_w = page.evaluate("document.querySelector('#hoop3dScreen .h3-hint').textContent")
     rig = page.evaluate('window.__hoop.court3d.playerInfo().state')
+    assert page.evaluate("window.__hoop.court3d.attempt.anim === 'fadeaway' && window.__hoop.court3d.attempt.turn.amount > 0")
     page.keyboard.press('Escape'); page.keyboard.up('Space'); page.wait_for_timeout(700)
     ck('Fadeaway cancelled by Esc mid-turn (%s, hint "%s"): back to aim, the body back to the dribble, nothing released / counted / heard' % (rig, hint_w[:30]),
        'Esc' in hint_w and page.evaluate('window.__hoop.state') == 'aim' and page.evaluate('window.__hoop.court3d.attempt') is None
        and counted(page) == c0 and audio_played(page, a0) == [], [rig, counted(page) == c0])
     ready3d(page); prev = last_rel(page); n1 = page.evaluate('window.__hoop.court3d.session.shots')
     perfect(page)
+    page.keyboard.up('n')
     page.wait_for_function('window.__hoop.court3d.attempt && window.__hoop.court3d.attempt.fired', timeout=6000)
     page.keyboard.press('Escape')
     r = wait_result(page, prev, 12000)
     page.wait_for_timeout(300)
-    ck('after the release nothing cancels: the fadeaway lands (%s), counted once' % r['kind'], r['releaseId'] > prev and page.evaluate('window.__hoop.court3d.session.shots') == n1 + 1)
+    ck('after the release nothing cancels: the fadeaway lands (%s), counted once' % r['kind'], r['style'] == 'fade' and r['releaseId'] > prev and page.evaluate('window.__hoop.court3d.session.shots') == n1 + 1)
     wait_state(page, ['aim'], 9000)
-    page.evaluate("window.__hoop.court3d.setShotStyle('normal')"); page.select_option('#hoopPos', 'ft'); page.wait_for_timeout(600); ready3d(page)
+    page.select_option('#hoopPos', 'ft'); page.wait_for_timeout(600); ready3d(page)
     # Show Shot Power Meter
     ck('the setting is there, on by default', page.locator('#hoopMeter').is_checked() and page.evaluate('window.__hoop.prefs.meter') is True)
     page.evaluate(UNFOLD, '#hoopMeter'); page.click('#hoopMeter'); page.wait_for_timeout(100)
@@ -3133,7 +3138,10 @@ def s_prank(ctx):
     page.evaluate("FR.store.setPreference('sound.enabled', true)")
     # Phase 19: with the fadeaway on, the press turns into the prank before anything moves or is released
     ready3d(page)
-    page.select_option('#hoopPos', 'mid_range'); page.wait_for_timeout(200); page.evaluate("window.__hoop.court3d.setShotStyle('fadeaway')"); page.wait_for_timeout(150); page.evaluate(REFOLD)
+    page.select_option('#hoopPos', 'mid_range'); page.wait_for_timeout(200); page.evaluate(REFOLD)
+    page.focus('#hoopStage')
+    page.evaluate("window.__hoop.court3d.placePlayer(4.9, 0, Math.PI / 2)")
+    page.keyboard.down('n')
     ready3d(page); c0 = counted(page)
     page.evaluate('window.__hoop.forcePrank()'); seen = []
     space_shot(page, 150)
@@ -3145,8 +3153,10 @@ def s_prank(ctx):
     page.wait_for_function("window.__hoop.state === 'aim' && !window.__hoop.court3d.prank", timeout=9000); page.wait_for_timeout(1500)
     ck('Fadeaway: the press turns into the prank (%s), no release, the style and spot kept' % '>'.join(dict.fromkeys(seen)),
        seen[-1] == 'prank' and counted(page) == c0 and page.evaluate('window.__hoop.spot') == 'mid_range'
-       and page.evaluate("document.getElementById('hoopFadeaway').getAttribute('aria-pressed')") == 'true')
-    page.evaluate("window.__hoop.court3d.setShotStyle('normal')"); page.select_option('#hoopPos', 'ft'); page.wait_for_timeout(600); ready3d(page)
+       and page.evaluate("window.__hoop.court3d.shotStyle.chosen") == 'fadeaway')
+    page.keyboard.up('n')
+    assert page.evaluate("window.__hoop.court3d.shotStyle.chosen") == 'normal'
+    page.select_option('#hoopPos', 'ft'); page.wait_for_timeout(600); ready3d(page)
     # a mode switch in the middle: Roo leaves, the sound stops, nothing stuck
     a0 = audio_mark(page); page.evaluate('window.__hoop.forcePrank()')
     space_shot(page, 120); page.wait_for_timeout(900)

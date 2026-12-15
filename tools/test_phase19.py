@@ -279,13 +279,17 @@ def s_fadeaway(ctx):
     stub, page = into_3d(ctx)
     c = 'window.__hoop.court3d'
     hold(page)
-    page.evaluate(c + ".setShotStyle('fadeaway')")
+    page.focus('#hoopStage')
+    page.keyboard.press('g')
+    assert page.evaluate(c + '.shotStyle.chosen') == 'normal'
     out = {}
-    for gait, keys, start in (('standing', [], (4.6, 2.4, None)), ('walking', ['s'], (6.5, 2.4, None)), ('running', ['s', 'shift'], (2.6, 1.6, None))):
+    for gait, keys, start in (('standing', [], (4.6, 2.4, math.atan2(4.6, 2.4))), ('walking', ['s'], (6.5, 2.4, None)), ('running', ['s', 'shift'], (2.6, 1.6, None))):
         until_aim(page); place(page, *start)
         page.evaluate(c + '.setMoveKeys(%s)' % json.dumps(keys)); adv(page, 1.0); page.evaluate(c + '.setMoveKeys([])')
         sp = info(page)['speed']
+        page.keyboard.down('n')
         page.evaluate(c + '.pressShot(0)')
+        page.keyboard.up('n')
         a0 = page.evaluate(c + '.attempt')
         if a0 is None: print('   [debug] no press:', page.evaluate('window.__hoop.state'), info(page), page.evaluate(c + '.inputLog')[-3:])
         heads, ys, states, poss = [], [], [], []
@@ -312,7 +316,10 @@ def s_fadeaway(ctx):
         page.evaluate(c + ".cancelShot('t')"); adv(page, 0.5)
     # a timed fadeaway: released facing the basket, travels back, and the physics decides
     until_aim(page); place(page, 4.8, 2.6); adv(page, 0.3)
+    page.keyboard.down('m')
     a = shot(page, offsetMs=0)
+    page.keyboard.up('m')
+    assert a['anim'] == 'fadeaway' and a['turn']['amount'] == 0
     p0 = info(page)
     gh = page.evaluate(c + '.shooterInfo()')['group']['heading']; toB = math.atan2(-p0['x'], -p0['z'])
     face = abs(math.degrees(math.atan2(math.sin(gh - toB), math.cos(gh - toB))))

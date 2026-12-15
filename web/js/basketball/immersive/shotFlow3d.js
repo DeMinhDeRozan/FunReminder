@@ -13,7 +13,7 @@ import { PICKUP } from '../classic/court2d.js';
 import { clipForCategory } from './shooterMotion.js';
 import { createLocomotion, headingToRim } from './playerMotion.js';
 import { planDrive, planShot, createShotClock, evaluateRelease, chooseTurn, launchError } from './shotTiming.js';
-import { classifyShot } from './shotZone.js';
+import { classifyShot, faceAtPress } from './shotZone.js';
 import { shotVelocity } from './shotError.js';
 import { DRIVE, MOVE, FORM_F } from './shotTuning.js';
 
@@ -92,17 +92,11 @@ export function createShotFlow(deps) {
     }
     const holds = () => state === 'aim' && !hooks.ballInNet() && !ret;
 
-    /* Phase 15 / 19: the shooting style 'normal' | 'fadeaway' (G or the Fadeaway button). The style is locked for a
-       whole attempt from the press until the ball is back in the hands; a change in between applies to the next. */
-    let shotStyle = 'normal', lockedStyle = null;
+    // Held modifiers are sampled once. A key change in flight cannot change the plan.
+    let lockedStyle = null;
     function styleOffered() { return !!deps.player && !hooks.reduced(); }
-    function setShotStyle(st) {
-        shotStyle = st === 'fadeaway' ? 'fadeaway' : 'normal';
-        trace('shot style ' + shotStyle + (lockedStyle ? ' (this attempt stays ' + lockedStyle + ')' : ''));
-        paintStyle(); draw(); startLoop();
-    }
-    function paintStyle() { if (screen.setShotStyle) screen.setShotStyle({ shown: styleOffered(), on: shotStyle === 'fadeaway', locked: lockedStyle !== null && lockedStyle !== shotStyle }); }
-    function fadeawayNow() { return styleOffered() && (lockedStyle || shotStyle) === 'fadeaway'; }
+    function fadeHeld() { return !!deps.fadeHeld?.(); }
+    function fadeawayNow() { return lockedStyle === 'fadeaway'; }
 
     /** which motion a category plays: Form F for every normal shot, the approved clips for Logo / Full Court, the
      *  procedural turnaround for a fadeaway (two, three; a fadeaway from the logo or beyond plays the long clip) */
@@ -129,13 +123,19 @@ export function createShotFlow(deps) {
             return false;
         }
         if (hooks.ballInNet()) return false;
-        const style = fadeawayNow() ? 'fadeaway' : 'normal';
-        const spot = { x: loco.x, z: loco.z }, toB = headingToRim(spot);
-        const zone = classifyShot(spot, { speed: loco.speed, style });
-        const a = animFor(zone.category, style);
-        const turn = a.anim === 'fadeaway' ? chooseTurn(loco.heading, toB, spot.z) : null;
+        const spot = { x: loco.x, z: loco.z };
+        const rim = moving ? moving.offsetAt(hoopTime) : { x: 0, z: 0 };
+        const toB = Math.atan2(rim.x - spot.x, rim.z - spot.z);
+        const eye = styleOffered() && deps.player.boneWorld('head');
+        const face = eye ? faceAtPress(spot, eye, loco.heading, rim, loco.area) : null;
+        const combo = styleOffered() && (o.fade ?? fadeHeld());
+        const requested = combo ? 'fadeaway' : face ? 'faceaway' : 'normal';
+        const zone = classifyShot(spot, { speed: loco.speed, style: requested });
+        const a = requested === 'faceaway' ? { anim: 'faceaway' } : animFor(zone.category, requested);
+        const style = a.anim === 'faceaway' || a.anim === 'fadeaway' ? a.anim : 'normal';
+        const turn = a.anim !== 'fadeaway' ? null : face ? chooseTurn(loco.heading, toB, spot.z) : { sign: 1, amount: 0 };
         const assist = aimCorrection && difficultyId !== 'realistic';
-        const options = { anim: a.anim, speed: loco.speed, distance: zone.distance, category: zone.category, turn,
+        const options = { anim: a.anim, speed: loco.speed, distance: zone.distance, category: zone.category, turn, face,
                           clipRelease: a.release, clipDuration: a.duration, difficultyId, assist };
         const drive = styleOffered() && planDrive(options, { ...spot, heading: loco.heading, speed: loco.speed },
             deps.player.measureDrive, moving && hoopTrack(moving, hoopTime));
@@ -145,16 +145,21 @@ export function createShotFlow(deps) {
         lockedStyle = style;
         attempt = { id: ++attemptSeq, plan, plain, clock: createShotClock(plan), stamp: Number.isFinite(stamp) ? stamp : performance.now(),
                     wall: o.from !== 'debug',              // the meter follows the wall clock (event timestamps), not frame dt
-                    zone, toB, spot, takeoff: null, ev: null, fired: false, auto, from: o.from || 'key', anim: drive ? { anim: plan.anim } : a, prank: false,
+                    zone, toB, spot, carrier: loco.velocity, takeoff: null, ev: null, fired: false, auto, from: o.from || 'key', anim: drive ? { anim: plan.anim } : a, prank: false,
                     releaseId: null, point: null, error: null, style, gait: plan.gait, speed0: loco.speed, h0: loco.heading };
         if (deps.player) {
-            deps.player.beginShot(plan, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, toBasket: toB, clipName: a.clip,
+            // 20B-2 handover: only the rig sees the stand-in. The meter, release and result keep plan.face.
+            let motion = plan;
+            if (plan.face && !deps.player.supportsFaceaway) {
+                motion = { ...plan, anim: 'fadeaway', turn: plan.face.turn, fade: plan.face.timeline };
+                trace('faceaway stand-in: turnaround fadeaway, lean ' + plan.face.lean + ' (' + plan.face.leanBy + ')');
+            }
+            deps.player.beginShot(motion, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, toBasket: toB, clipName: a.clip,
                                      releaseTime: a.release, category: zone.category, distance: zone.distance,
                                      brake: plan.fade && plan.fade.brake > 0 ? 1 : 0 });
         }
         trace('press #' + attempt.id + ' ' + plan.anim + ' ' + zone.category + ' ' + zone.distance.toFixed(2) + ' m, ' + plan.gait +
               ', window ' + plan.windowMs.toFixed(0) + ' ms' + (auto ? ' (auto)' : ''));
-        paintStyle();
         // Phase 18: one prank roll per manual attempt, before anything is released (Enter / Shoot for me never roll)
         if (!auto && rollPrank()) { attempt.prank = true; startPrank('press'); return true; }
         if (auto) { attempt.clock.releaseAuto(); setState('windup'); }
@@ -202,13 +207,14 @@ export function createShotFlow(deps) {
         const layup = at.plan.anim === 'layup';
         const make = layup ? makeFrom(P, { ...posNow, ...DRIVE.layupLaunch }, DRIVE.movingLayup) : makeFrom(P, posNow);
         const n = at.auto ? 0 : at.ev.n;
-        const err = launchError(n, { style: at.style, turnSign: at.plan.turn ? at.plan.turn.sign : 1 });
-        const sv = shotVelocity({ make, point: P, error: err, carrier: loco.velocity, params: world.params, spin: releaseSpin });
+        const carrier = at.plan.face ? at.carrier : loco.velocity;
+        const err = launchError(n, { style: at.style, lean: at.plan.face?.lean, turnSign: at.plan.turn ? at.plan.turn.sign : 1 });
+        const sv = shotVelocity({ make, point: P, error: err, carrier, params: world.params, spin: releaseSpin });
         // Easy / assist: the wider window counts as assistance only when it made the difference
         const plainN = at.auto ? 0 : (at.ev.t - at.plain.tIdeal) / at.plain.half;
         const assistUsed = at.auto || (at.plan !== at.plain && Math.abs(plainN) > 1 && Math.abs(n) <= 1);
         at.error = { n, w: err.w, along: err.along, angleDeg: err.angleDeg, lateral: err.lateral, momentum: err.momentum,
-                     speedFactor: sv.speedFactor, yawDeg: sv.yawDeg, carrier: loco.velocity };
+                     speedFactor: sv.speedFactor, yawDeg: sv.yawDeg, carrier };
         at.releaseId = shoot(sv.velocity, { auto: at.auto, assistUsed, finish: layup ? 'layup' : undefined }, P);
         trace('release #' + at.releaseId + ' ' + zone.category + ' (' + posNow.id + ') from (' + P.x.toFixed(2) + ', ' + P.y.toFixed(2) + ', ' + P.z.toFixed(2) + ') at ' +
               at.clock.firedAt.toFixed(3) + ' s · n ' + n.toFixed(2) + (assistUsed && !at.auto ? ' assisted' : ''));
@@ -216,7 +222,9 @@ export function createShotFlow(deps) {
     function shoot(velocity, meta, point) {
         const angularVelocity = meta.finish === 'dunk' ? { x: 0, y: 0, z: 0 } : releaseSpin(velocity);
         const hoop = moving ? hoopTrack(moving, hoopTime) : undefined;
-        const id = lc.release({ position: shotPos, point: point || release, velocity, angularVelocity, finish: meta.finish, assistUsed: meta.assistUsed === true, hoop });
+        const style = meta.finish || (attempt?.plan.face ? 'face' : attempt?.plan.fade ? 'fade' : 'jump');
+        const id = lc.release({ position: shotPos, point: point || release, velocity, angularVelocity,
+                                style, finish: meta.finish, assistUsed: meta.assistUsed === true, hoop });
         flightTrack = hoop || null; hoopAcc = 0; deps.clearBanner();
         currentRelease = id; autoShot = !!meta.auto; missT = -1; alpha = 0; lastFloorSpot = null;
         setState('fly');
@@ -228,7 +236,9 @@ export function createShotFlow(deps) {
     /** the motion is over (or dropped): the body blends back to the dribble / the run */
     function endAttempt() {
         if (!attempt) return;
-        if (attempt.plan.drive && !attempt.prank) loco.halt();
+        if (attempt.prank) lockedStyle = null;
+        if (attempt.plan.drive && attempt.takeoff && !attempt.fired) lc.cancelTakeoff(attempt.id);
+        if ((attempt.plan.drive || attempt.plan.face) && !attempt.prank) loco.halt();
         attempt = null; meter.hide();
         if (deps.player && deps.player.inShot) deps.player.endShot();
     }
@@ -278,7 +288,6 @@ export function createShotFlow(deps) {
         setState(hooks.canAim() ? 'aim' : 'idle');
         // the ball flies back to the hands from where it was (a made shot under the basket) unless motion is reduced
         if (from && !hooks.reduced() && state === 'aim' && !hooks.ballInNet()) startReturn(from);
-        paintStyle();
         startLoop(); draw();
     }
 
@@ -289,7 +298,7 @@ export function createShotFlow(deps) {
         const at = attempt;
         if (!at || at.fired || at.prank) return false;
         endAttempt(); lockedStyle = null;
-        setState(hooks.canAim() ? 'aim' : 'idle'); paintStyle();
+        setState(hooks.canAim() ? 'aim' : 'idle');
         cancels++;
         trace('shot cancelled (' + why + ')');
         screen.toast('Shot cancelled');
@@ -310,8 +319,13 @@ export function createShotFlow(deps) {
                 if (!at.ev && !at.auto && heldT >= plan.tFill) applyRelease(at, plan.tFill, 'overcharge');
                 const r = at.clock.step(dt), a = at.clock.a;
                 if (!at.fired && !at.ev && !at.auto) meter.set(plan, heldT);
-                const takeoffAt = plan.drive ? plan.drive.takeoff : plan.anim === 'fadeaway' ? plan.fade.takeoff : plan.anim === 'clip' ? plan.tIdeal * 0.8 : FORM_F.takeoff;
-                if (!at.takeoff && a >= takeoffAt) at.takeoff = plan.drive ? plan.drive.takeoffAt : { x: loco.x, z: loco.z };
+                const takeoffAt = plan.drive?.takeoff ?? plan.face?.timeline.takeoff ?? plan.fade?.takeoff ??
+                    (plan.anim === 'clip' ? plan.tIdeal * 0.8 : FORM_F.takeoff);
+                if (!at.takeoff && a >= takeoffAt) {
+                    at.takeoff = plan.drive ? plan.drive.takeoffAt : { x: loco.x, z: loco.z };
+                    if (plan.drive) lc.takeoff(at.id, plan.anim);
+                    if (attempt !== at) return;
+                }
                 // the body: Form F keeps the momentum and turns to the basket; the fadeaway brakes (running) and the
                 // rig moves it (pivot, drift back); a long clip carries its own root motion
                 if (plan.anim === 'formF') loco.step(dt, null, { locked: true, bleed: MOVE.shotGlideRate, face: a < FORM_F.takeoff ? at.toB : undefined });
@@ -377,11 +391,11 @@ export function createShotFlow(deps) {
     return {
         loco, holds, holdPoint, hoopNow, solution, positionHere, makeFrom,
         pressShot, releaseShot, applyRelease, cancelShot, endAttempt, autoThrow, instantShot, reset,
-        setMovingHoop, setShotStyle, paintStyle, styleOffered, fadeawayNow, stepShot, stepReturn, setState,
+        setMovingHoop, styleOffered, fadeawayNow, stepShot, stepReturn, setState,
         get state() { return state; },
         get attempt() { return attempt; },
         get cancels() { return cancels; },
-        get shotStyle() { return shotStyle; },
+        get shotStyle() { return fadeHeld() ? 'fadeaway' : 'normal'; },
         get lockedStyle() { return lockedStyle; },
         get ret() { return ret; },
         get alpha() { return alpha; },
@@ -398,7 +412,7 @@ export function createShotFlow(deps) {
         onMiss() { missT = 0; },
         invalidateRelease() { currentRelease = -1; },
         mountPlayer() { spotDirty = true; placePlayer(pos.spot); },
-        setPosition(id) { const p = getPosition(id); if (!p || p === pos) return; pos = p; spotDirty = true; paintStyle(); if (moving) makeHoop(); if (state === 'idle' || state === 'aim' || state === 'drag' || state === 'windup') reset(); else placeMarks(); },
+        setPosition(id) { const p = getPosition(id); if (!p || p === pos) return; pos = p; spotDirty = true; if (moving) makeHoop(); if (state === 'idle' || state === 'aim' || state === 'drag' || state === 'windup') reset(); else placeMarks(); },
         setDifficulty(id) { difficultyId = getDifficulty(id).id; draw(); },
         setAimCorrection(on) { aimCorrection = on === true; draw(); },
         /** tests: shoot this velocity from where the player stands (no motion) */

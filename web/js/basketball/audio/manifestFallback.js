@@ -385,6 +385,54 @@ export const AUDIO_MANIFEST = Object.freeze({
    "enabled": true,
    "duration": 3.52,
    "bytes": 310508
+  },
+  {
+   "id": "dunk",
+   "file": "commentary/dunk.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.88,
+   "bytes": 254060
+  },
+  {
+   "id": "dunk_1",
+   "file": "commentary/dunk_1.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.16,
+   "bytes": 190556
+  },
+  {
+   "id": "dunk_2",
+   "file": "commentary/dunk_2.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.84,
+   "bytes": 162332
+  },
+  {
+   "id": "dunk_3",
+   "file": "commentary/dunk_3.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.56,
+   "bytes": 225836
+  },
+  {
+   "id": "dunk_4",
+   "file": "commentary/dunk_4.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.08,
+   "bytes": 183500
+  },
+  {
+   "id": "dunk_5",
+   "file": "commentary/dunk_5.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.72,
+   "bytes": 239948
   }
  ],
  "pools": {
@@ -403,9 +451,14 @@ export const AUDIO_MANIFEST = Object.freeze({
    "two",
    "three",
    "logo",
-   "full_court"
+   "full_court",
+   "dunk",
+   "layup"
   ],
   "priority": {
+   "dunk": 4,
+   "layup": 2,
+   "takeoff": -1,
    "full_court": 4,
    "logo": 4,
    "three": 3,
@@ -673,6 +726,65 @@ export const AUDIO_MANIFEST = Object.freeze({
     "delay": "late",
     "group": "failed_shot_joke",
     "version": 2
+   },
+   {
+    "id": "dunk",
+    "trigger": "score",
+    "categories": [
+     "dunk"
+    ],
+    "delay": "now",
+    "group": "dunk"
+   },
+   {
+    "id": "dunk_1",
+    "trigger": "score",
+    "categories": [
+     "dunk"
+    ],
+    "delay": "now",
+    "group": "dunk",
+    "version": 1
+   },
+   {
+    "id": "dunk_2",
+    "trigger": "score",
+    "categories": [
+     "dunk"
+    ],
+    "delay": "now",
+    "group": "dunk",
+    "version": 2
+   },
+   {
+    "id": "dunk_3",
+    "trigger": "score",
+    "categories": [
+     "dunk"
+    ],
+    "delay": "now",
+    "group": "dunk",
+    "version": 3
+   },
+   {
+    "id": "dunk_4",
+    "trigger": "score",
+    "categories": [
+     "dunk"
+    ],
+    "delay": "now",
+    "group": "dunk",
+    "version": 4
+   },
+   {
+    "id": "dunk_5",
+    "trigger": "score",
+    "categories": [
+     "dunk"
+    ],
+    "delay": "now",
+    "group": "dunk",
+    "version": 5
    }
   ],
   "versions": {
@@ -687,6 +799,14 @@ export const AUDIO_MANIFEST = Object.freeze({
    "failed_shot_joke": [
     "failed_shot_joke_1",
     "failed_shot_joke_2"
+   ],
+   "dunk": [
+    "dunk",
+    "dunk_1",
+    "dunk_2",
+    "dunk_3",
+    "dunk_4",
+    "dunk_5"
    ]
   }
  },

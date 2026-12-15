@@ -114,8 +114,8 @@ export function createLocomotion(start) {
  * Phases may overlap in the motion (the turn and the takeoff); this names the one that leads.
  */
 export function shotState(plan, t) {
-    if (plan.anim === 'fadeaway') {
-        const f = plan.fade;
+    if (plan.fade || plan.face) {
+        const f = plan.fade || plan.face.timeline;
         if (t < f.brake) return 'BRAKING';
         if (t < f.turnStart) return 'GATHER';
         if (t < f.takeoff) return 'TURNAROUND';

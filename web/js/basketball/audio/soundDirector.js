@@ -65,10 +65,10 @@ export const CATEGORY_LINE = Object.freeze({ full_court: 'fullcourt', logo: 'log
  *  or lower is dropped, never queued). A result line takes the priority of its shot's category (shared files such as
  *  go_after_any_point_if_score too); every result is above every release line. The manifest's commentary.priority
  *  wins when present. */
-export const COMMENTARY_PRIORITY = Object.freeze({ full_court: 4, logo: 4, three: 3, free_throw: 2, two: 2, air_ball: 1, miss: 0, release: -1 });
+export const COMMENTARY_PRIORITY = Object.freeze({ dunk: 4, layup: 2, takeoff: -1, full_court: 4, logo: 4, three: 3, free_throw: 2, two: 2, air_ball: 1, miss: 0, release: -1 });
 export const MISS_POOL = 'failed_shot';
 /** commentary triggers of the manifest's explicit line table (audio-manifest.json commentary.lines) */
-export const TRIGGERS = Object.freeze(['release', 'score', 'air_ball', 'miss']);
+export const TRIGGERS = Object.freeze(['takeoff', 'release', 'score', 'air_ball', 'miss']);
 /**
  * The commentary line table of a manifest: [{ id, trigger, categories, delay: 'now'|'late', next }]. Lines come only from
  * the explicit table (never from file names). An older manifest without the table gets the Phase 11 behaviour:
@@ -174,6 +174,7 @@ export function createSoundDirector(o) {
     const balls = new Map();
     const lastAt = new Map();                  // file id -> last scheduled start (audio s)
     const issued = [];                         // { key, at, end, ballId, bus } still possibly sounding
+    let gather = null, gatherSeq = 0;
     let keyN = 0, pending = null, speaking = null;
     const lastLine = new Map();                // trigger -> file id last ACTUALLY started for it (not offered, not dropped)
     const log = [];                            // debug: newest last
@@ -333,8 +334,18 @@ export function createSoundDirector(o) {
 
     /* ---------- commentary ---------- */
     /** the lines of one trigger that may describe this ball's category (enabled and loaded) */
+    const drive = cat => cat === 'dunk' || cat === 'layup';
     function candidates(trigger, category) {
-        return LINES.filter(l => l.trigger === trigger && (trigger === 'air_ball' || trigger === 'miss' || l.categories.includes(category)) && usable(l.id));
+        const eligible = (kind, cat) => LINES.filter(l => l.trigger === kind && l.categories.includes(cat) && usable(l.id));
+        if (drive(category)) {
+            const specific = eligible(trigger === 'air_ball' ? 'miss' : trigger, category);
+            if (specific.length || trigger === 'takeoff') return specific;
+            category = 'two';       // no matching WAV yet, retain ordinary two-point commentary
+        }
+        if (trigger === 'miss' || trigger === 'air_ball') {
+            return LINES.filter(l => l.trigger === trigger && !l.categories.some(drive) && usable(l.id));
+        }
+        return eligible(trigger, category);
     }
     /** one line at random among the candidates, avoiding the file last started for the same trigger when another exists */
     function pick(trigger, list) {
@@ -361,17 +372,17 @@ export function createSoundDirector(o) {
         return list;
     }
     /**
-     * Offer a line for ball b at simulation time t. trigger: release | score | air_ball | miss. The choice is made now
+     * Offer a line for ball b at simulation time t. trigger: takeoff | release | score | air_ball | miss. The choice is made now
      * (so 'now' lines land on the moment and 'late' ones 150-250 ms after); the play-time check in tick() decides again
      * whether it may still speak (mute, priority, freshness).
      */
     function offer(out, b, trigger, t, now, why) {
         const cat = b.category;
-        const prio = trigger === 'score' ? (PRIO[cat] ?? 0) : PRIO[trigger === 'release' ? 'release' : trigger === 'air_ball' ? 'air_ball' : 'miss'];
+        const prio = trigger === 'score' ? (PRIO[cat] ?? 0) : PRIO[trigger];
         if (!canPlay('commentary')) { note(b.id, 'commentary-muted', { trigger }); return; }
         let list = candidates(trigger, cat);
         if (trigger === 'score' && !cat) { note(b.id, 'commentary-none', { why: 'no category' }); return; }
-        if (trigger !== 'release') list = linked(b, trigger, list);
+        if (trigger !== 'release' && trigger !== 'takeoff') list = linked(b, trigger, list);
         const line = pick(trigger, list);
         if (!line) { note(b.id, 'commentary-unavailable', { trigger, category: cat }); return; }
         const id = line.id;
@@ -449,7 +460,7 @@ export function createSoundDirector(o) {
             case 'board': case 'rim': case 'floor': case 'net':
                 if (!canPlay('sfx')) { note(b.id, 'muted', { k: LETTER[e.type] }); trackOnly(b, e); break; }
                 contact(out, b, e, now);
-                if (e.type === 'floor' && !b.commentDone && !b.scored) { b.commentDone = true; offer(out, b, isAir(b) ? 'air_ball' : 'miss', e.t, now, 'first F'); }
+                if (e.type === 'floor' && !drive(b.category) && !b.commentDone && !b.scored) { b.commentDone = true; offer(out, b, isAir(b) ? 'air_ball' : 'miss', e.t, now, 'first F'); }
                 break;
             case 'score':
                 if (b.scored) break;
@@ -477,6 +488,27 @@ export function createSoundDirector(o) {
     }
 
     const api = {
+        // A plant can be cancelled without consuming a release ID. Reuse the
+        // same bus, priority, alarm and mute policy as every other line.
+        takeoff(attemptId, category, now) {
+            if (!drive(category) || gather?.attemptId === attemptId) return [];
+            const b = ball('plant-' + (++gatherSeq));
+            b.category = category; b.map.a0 = now;
+            gather = { attemptId, b };
+            offer([], b, 'takeoff', 0, now, category);
+            return tick(now);
+        },
+        cancelTakeoff(attemptId, now) {
+            if (gather?.attemptId !== attemptId) return [];
+            const id = gather.b.id;
+            gather = null;
+            const out = api.cancelBall(id, now);
+            if (speaking?.ballId === id) {
+                out.push({ op: 'stop', key: speaking.key, at: now, fade: DIRECTOR.commentaryFade, ballId: id });
+                speaking = null;
+            }
+            return out;
+        },
         /** a new throw. trace: predicted [{ k: 'B'|'R'|'S'|'F', t, s }]; category: core position category at release */
         /** returns the commands of the release line (one per ball: a repeated release callback adds nothing) */
         release(ballId, { trace, category, audioT, timeScale } = {}) {
@@ -487,7 +519,10 @@ export function createSoundDirector(o) {
             b.category = category || null;                            // captured once: a later spot change cannot reclassify
             b.map = { t0: 0, a0: Number.isFinite(audioT) ? audioT : 0, ts: timeScale > 0 ? timeScale : 1 };
             note(ballId, 'release', { category, trace: b.pred.map(p => p.k + '@' + p.t.toFixed(3)).join(' ') });
-            offer(out, b, 'release', 0, b.map.a0, b.category || '?');
+            const announced = gather && gather.b.category === category && gather.b.lines.length;
+            if (gather && pending?.ballId === gather.b.id) pending = null;
+            gather = null;
+            if (!announced) offer(out, b, 'release', 0, b.map.a0, b.category || '?');
             return out.concat(tick(b.map.a0));
         },
         /** the next events of this ball happen from simulation time t0, which is audio time a0 */
@@ -514,6 +549,7 @@ export function createSoundDirector(o) {
         },
         /** mute both buses now (sound off, hidden tab, alarm/TTS, court closed): nothing is replayed afterwards */
         muteAll(now, why) {
+            gather = null;
             if (pending) { note(pending.ballId, 'commentary-dropped', { id: pending.id, why: why || 'muted' }); pending = null; }
             speaking = null;
             for (const b of balls.values()) if (b.clip) b.clip.expect = b.clip.expect.filter(x => x.seen);
