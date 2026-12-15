@@ -117,7 +117,12 @@ export function planDrive(o, ctx, measure, track) {
         const oneHand = dunk && ctx.speed >= DRIVE.oneHandSpeed;
         const jump = rule.jump + (oneHand ? DRIVE.oneHandRise : 0);
         const air = 2 * Math.sqrt(2 * jump / PHYSICS_DEFAULTS.gravity);
-        const contact = takeoff + air * rule.contact, land = takeoff + air;
+        const contact = takeoff + air * rule.contact;
+        // 20B-2 (DeMinh): a one-hand dunk only slaps the rim and flies on along its arc (the higher jump falls longer);
+        // a two-hand dunk holds the rim for hangTwo, then drops from rest: a free fall from the hip height it held
+        const hang = dunk && !oneHand ? DRIVE.hangTwo : 0;
+        const held = jump * 4 * rule.contact * (1 - rule.contact);
+        const land = hang > 0 ? contact + hang + Math.sqrt(2 * held / PHYSICS_DEFAULTS.gravity) : takeoff + air;
         const off = track ? track.offsetAt(contact) : { x: 0, z: 0 };
         const centre = Object.freeze({ x: RIM.centre.x + off.x, y: RIM.centre.y, z: RIM.centre.z + off.z });
         const boardX = BACKBOARD.faceX + off.x, dx = ctx.x - centre.x, dz = ctx.z - centre.z;
@@ -129,7 +134,7 @@ export function planDrive(o, ctx, measure, track) {
         const target = Object.freeze({ x: centre.x + dx / distance * rule.offset,
             y: dunk ? RIM.topHeight + BALL.radius + DRIVE.above : DRIVE.layupHeight,
             z: centre.z + dz / distance * rule.offset });
-        const drive = { hand, rim, boardX, target, jump, takeoff, contact, land, end: land + DRIVE.recovery };
+        const drive = { hand, rim, boardX, target, jump, takeoff, contact, land, hang, air, end: land + DRIVE.recovery };
         const plan = planShot({ ...o, anim, drive, distance });
         const m = measure(plan, ctx), c = m.contact;
         if (!c.reached || !(c.reachMargin >= DRIVE.margin)) continue;

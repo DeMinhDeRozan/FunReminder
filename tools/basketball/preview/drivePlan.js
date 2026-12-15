@@ -28,9 +28,13 @@ export function drivePlanShape(kind, c, o = {}) {
     const takeoff = o.takeoff != null ? o.takeoff : clamp(0.42 + 0.05 * Math.max(0, n - 2.5), 0.42, 0.62);
     const air = 2 * Math.sqrt(2 * jump / G);
     const contact = takeoff + air * (dunk ? 0.56 : 0.44);
-    const land = takeoff + air, end = land + 0.75;
+    // 20B-2 (DeMinh), as shotTiming.planDrive: a one-hand dunk slaps the rim and flies on along its arc; a two-hand dunk
+    // holds the rim 0.18 s, then drops from rest (a free fall from the hip height it held)
+    const hang = o.hang != null ? o.hang : dunk && o.hand === 'both' ? 0.18 : 0;
+    const c0 = dunk ? 0.56 : 0.44, held = jump * 4 * c0 * (1 - c0);
+    const land = hang > 0 ? contact + hang + Math.sqrt(2 * held / G) : takeoff + air, end = land + 0.75;
     // rim: the courtSpec RIM shape (centre + radii; a moving hoop would pass its moved centre); boardX: the board face
-    const drive = Object.freeze({ takeoff, contact, land, end, target: Object.freeze(target), jump, hand: o.hand || 'R',
+    const drive = Object.freeze({ takeoff, contact, land, end, hang, air, target: Object.freeze(target), jump, hand: o.hand || 'R',
                                   rim: RIM, boardX: BACKBOARD.faceX });
     // the fields the shot clock needs (createShotClock) and the rig reads: release = the contact
     return { anim: kind, style: 'normal', category: 'two', speed: c.speed, gait: 'running', distance: n,
@@ -59,6 +63,8 @@ export function labDrivePlan(kind, rig, c, o = {}) {
             }
         }
     }
+    // a one-hand dunk comes from a faster run-up: it jumps higher than it needs (shotTuning DRIVE.oneHandRise)
+    if (kind === 'dunk' && o.hand !== 'both' && o.jump == null) plan = drivePlanShape(kind, c, { ...o, jump: plan.drive.jump + 0.12, target: plan.drive.target });
     m = rig.measureDrive(plan, c);
     plan.drive = Object.freeze({ ...plan.drive, takeoffAt: m.takeoffAt });
     plan.measured = m;

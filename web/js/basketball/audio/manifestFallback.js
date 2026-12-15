@@ -203,6 +203,16 @@ export const AUDIO_MANIFEST = Object.freeze({
    "end": null
   },
   {
+   "id": "dunk_sound",
+   "file": "sfx/dunk_sound.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 1.1312,
+   "bytes": 38784,
+   "start": 0.0419,
+   "end": null
+  },
+  {
    "id": "any_point",
    "file": "commentary/any_point.wav",
    "bus": "commentary",

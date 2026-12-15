@@ -12,6 +12,25 @@ OUT = os.path.join(ROOT, 'tools', 'basketball', 'preview', 'phase20b-shots')
 FAILS, PASSES = [], []
 
 
+
+def launch_browser(p, chrome, args):
+    """QA F3 (20B-2): an explicit Chrome path wins; else the installed Chrome (channel 'chrome', as test_phase19 does),
+    then the usual Windows / Linux / macOS paths, then Playwright's own chromium."""
+    if chrome:
+        return p.chromium.launch(executable_path=chrome, args=args)
+    try:
+        return p.chromium.launch(channel='chrome', args=args)
+    except Exception:
+        pass
+    import os
+    for c in [os.path.expandvars(r'%ProgramFiles%\Google\Chrome\Application\chrome.exe'),
+              os.path.expandvars(r'%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe'),
+              os.path.expandvars(r'%LocalAppData%\Google\Chrome\Application\chrome.exe'),
+              '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']:
+        if c and '%' not in c and os.path.isfile(c):
+            return p.chromium.launch(executable_path=c, args=args)
+    return p.chromium.launch(args=args)
+
 def ck(name, ok, info=None):
     (PASSES if ok else FAILS).append(name)
     print(('  PASS ' if ok else '  FAIL ') + name + ('' if ok or info is None else '  -> ' + json.dumps(info, default=str)[:400]))
@@ -52,7 +71,8 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     chrome = sys.argv[1] if len(sys.argv) > 1 else None
     with sync_playwright() as p:
-        b = p.chromium.launch(**({'executable_path': chrome} if chrome else {}), args=['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
+        args = ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+        b = launch_browser(p, chrome, args)
         pg = b.new_page(viewport={'width': 960, 'height': 600})
         errs = []
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'favicon' not in m.text and '404' not in m.text else None)
@@ -119,11 +139,40 @@ def main():
         ck('the hem moves in a dunk (max %.1f cm, limit 6 cm)' % (mx * 100), 0.01 < mx <= 0.0601, mx)
 
         print('\n(P20B-7) dribble (Phase 19 limits kept): floor to hand height, the ball in a hand near the top')
-        d = pg.evaluate("""() => { const lab = window.lab; lab.place(8, 0); lab.input = { x: 0, y: 1 }; lab.step(1/60, 60);
-            let mn = 9, mx = 0, gap = 0; for (let k = 0; k < 240; k++) { lab.step(1/240 * 4); const b = lab.ball(), hr = lab.bone('hand_R'), hl = lab.bone('hand_L');
+        d = pg.evaluate("""() => { const lab = window.lab; for (let i = 0; i < 900 && !lab.idle(); i++) lab.step(1/60);
+            lab.place(8, 0); lab.input = { x: 0, y: 1 }; lab.step(1/60, 60);
+            let mn = 9, mx = 0, gap = 0; for (let k = 0; k < 960; k++) { lab.step(1/240); const b = lab.ball(), hr = lab.bone('hand_R'), hl = lab.bone('hand_L');
               mn = Math.min(mn, b.y); mx = Math.max(mx, b.y); const dh = Math.min(Math.hypot(hr.x-b.x, hr.y-b.y, hr.z-b.z), Math.hypot(hl.x-b.x, hl.y-b.y, hl.z-b.z)); if (b.y > 0.85) gap = Math.max(gap, dh); }
             lab.input = null; return { mn, mx, gap }; }""")
         ck('walking: min %.3f m, max %.2f m, max wrist-to-ball near the top %.2f m' % (d['mn'], d['mx'], d['gap']), d['mn'] < 0.135 and d['mx'] > 0.85 and d['gap'] < 0.33, d)
+
+        print('\n(P20B2) faceaway by distance zone (lab, the game rules at the press), straight fadeaway, two-hand hold')
+        fa = pg.evaluate("""async () => { const lab = window.lab, r = lab.rig, res = [];
+            const wait = () => { for (let i = 0; i < 900 && !lab.idle(); i++) lab.step(1/60); };
+            for (const [x, z, off] of [[4, 1.5, 2.6], [7.6, 1.5, -2.4], [9.6, 1.0, 2.2]]) {
+              wait(); lab.place(x, z, Math.atan2(-x, -z) + off); lab.input = { x: 0, y: 0 }; lab.step(1/60, 70);
+              lab.press(); const sh = lab.log[lab.log.length - 1].plan; lab.auto(); let maxRoll = 0;
+              for (let i = 0; i < 160; i++) { lab.step(1/60); }
+              const L = lab.log.filter(e => e.result).pop();
+              res.push({ anim: sh.anim, level: sh.face ? sh.face.level : null, lean: sh.face ? sh.face.lean : null, result: L ? L.result.kind : null }); }
+            wait(); const x = 5.5, z = 1; lab.place(x, z, Math.atan2(-x, -z)); lab.step(1/60, 40); const h0 = r.group.rotation.y;
+            lab.fade(true); lab.press(); const fs = lab.log[lab.log.length - 1].plan; lab.auto(); let dh = 0;
+            for (let i = 0; i < 90; i++) { lab.step(1/60); dh = Math.max(dh, Math.abs(Math.atan2(Math.sin(r.group.rotation.y - h0), Math.cos(r.group.rotation.y - h0)))); }
+            lab.fade(false); lab.step(1/60, 90);
+            wait(); lab.place(5.2, 0.8); lab.input = { x: 0, y: 1, sprint: true }; lab.step(1/60, 40); lab.input = { x: 0, y: 0 };
+            const plan = lab.drive('dunk', { hand: 'both' }); let hang = 0, hands = 0, apart = 9;
+            for (let i = 0; i < Math.round(plan.end * 60); i++) { lab.step(1/60); const L = r.rimLoad;
+              if (L && L.phase === 'hang') { hang += 1/60; hands = L.hands; const a = lab.bone('hand_L'), b = lab.bone('hand_R'); apart = Math.min(apart, Math.hypot(a.x - b.x, a.z - b.z)); } }
+            lab.step(1/60, 60);
+            return { res, fade: { anim: fs.anim, dh }, hang, hands, apart, after: r.rimLoad }; }""")
+        lv = [e['level'] for e in fa['res']]
+        ck('faceaway in all three zones, the level rising with distance %s' % [round(v, 2) for v in lv if v is not None],
+           all(e['anim'] == 'faceaway' for e in fa['res']) and lv[0] < lv[1] < lv[2], fa['res'])
+        ck('faceaway shots finish (results %s)' % [e['result'] for e in fa['res']], all(e['result'] for e in fa['res']), fa['res'])
+        ck('straight fadeaway (N/M at <= 90 deg) keeps the heading (max turn %.3f rad)' % fa['fade']['dh'],
+           fa['fade']['anim'] == 'fadeaway' and fa['fade']['dh'] < 0.05, fa['fade'])
+        ck('two-hand dunk holds the rim briefly (%.2f s, no hanging), %d hands %.2f m apart, no load after' % (fa['hang'], fa['hands'], fa['apart']),
+           0.08 < fa['hang'] < 0.25 and fa['hands'] == 2 and fa['apart'] > 0.2 and fa['after'] is None, fa)
 
         shots = pg.evaluate('() => window.__shots || []')
         for i, s in enumerate(shots):

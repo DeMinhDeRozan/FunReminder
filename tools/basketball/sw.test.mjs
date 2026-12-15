@@ -27,7 +27,7 @@ function graph(entry) {
 }
 
 test('sw.js version was bumped for the basketball release', () => {
-    assert.match(SW, /const VERSION = 'fr-v2\.15\.0';/);                // Phase 20C: lifecycle and drive commentary
+    assert.match(SW, /const VERSION = 'fr-v2\.16\.0';/);                // Phase 20B-2: native faceaway, dunk drop, dunk slam sfx
 });
 
 test('BASKETBALL is exactly the static import graph of classic/hoopMode.js', () => {

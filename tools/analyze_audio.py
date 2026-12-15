@@ -60,7 +60,7 @@ COMBINED = {
     'hit_rim_and_net': ['rim', 'net'],
 }
 SFX = ['ball_swish', 'bounce', 'hit_board_and_net_then_bounce', 'hit_board_and_rim', 'hit_rim_and_net',
-       'hitting_rim', 'ball_hit_backboard']
+       'hitting_rim', 'ball_hit_backboard', 'dunk_sound']    # dunk_sound: DeMinh's slam at the rim contact (20B-2)
 COMMENTARY_SINGLE = ['2_point', '3_point', 'three_throw', 'logo', 'fullcourt', 'air_ball']
 FAILED_POOL = ['failed_shot', 'failed_shot_CJ', 'failed_shot_big_smoke', 'failed_shot__big_smoke_2',
                'failed_shot_joke_1', 'failed_shot_joke_2']

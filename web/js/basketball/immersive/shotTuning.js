@@ -29,7 +29,9 @@ export const MOVE = freeze({
 export const DRIVE = freeze({
     dunk:  { near: 1.9, far: 4.1, speed: MOVE.runAbove, alignment: 0.85, jump: 1.17, contact: 0.56, offset: 0.04 },
     layup: { near: 1.5, far: 3.4, speed: 1.0, alignment: 0.65, jump: 0.90, contact: 0.44, offset: 0.60 },
-    oneHandSpeed: 4.0, oneHandRise: 0.03,         // faster run-up adds hip rise for the one-hand finish
+    oneHandSpeed: 4.0, oneHandRise: 0.12,         // faster run-up adds hip rise for the one-hand finish; it flies on
+                                                  // past the rim and falls from higher (20B-2, DeMinh)
+    hangTwo: 0.18,                                // s: a two-hand dunk holds the rim, then drops from rest (20B-2)
     margin: 0.02, boardClear: 0.32,               // reach reserve and body clearance
     above: 0.01, layupHeight: 2.78,                 // dunk bottom above ring, layup ball centre
     gather: 0.42, extraAfter: 2.5, extraPerM: 0.05, recovery: 0.75,
@@ -76,7 +78,7 @@ export const FADE = freeze({
 /** Phase 20C. Predicted lateral travel for the feet clearance check, in metres.
  * The rig gets the remaining space separately, including in a blocked corner. */
 export const FACE = freeze({
-    ramp: 0.75, arcBuffer: 0.75, drift: [0.78, 0.48, 0.20], tieRad: 1e-6,
+    ramp: 0.75, arcBuffer: 0.75, drift: [0.78, 0.48, 0.20], tieRad: 5 * Math.PI / 180,
     turnMin: 0.22, turnMax: 0.36, takeoffAt: 0.50, releaseAfterTurn: 0.04, releasePerLevel: 0.04,
     airTime: 0.50, airPerLevel: 0.06, land: 0.18, recover: 0.40, deepRecover: 0.20,
     windows: { standing: 0.55, walking: 0.45, running: 0.35 }, lateralPerW: 0.05

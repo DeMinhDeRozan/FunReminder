@@ -4,8 +4,9 @@
  * player = { x, z, head?, heading?, shot? } in metres.
  *   head is { x, y, z } or null (clear avoidance; also the height the shot framing keeps in view).
  *   heading (rad, facing (sin h, cos h)) is only used when the player stands on the rim's axis.
- *   shot (Phase 20B, optional) = { anim, t, end, target? }: anim 'layup' | 'dunk' is framed (other kinds are not),
- *   t the shot's animation time, end its end (s), target the rim centre { x, y, z } (default: the court's rim).
+ *   shot (Phase 20B, optional) = { anim, t, end, target?, contact? }: anim 'layup' | 'dunk' is framed (other kinds are not),
+ *   t the shot's animation time, end its end (s), target the rim centre { x, y, z } (default: the court's rim),
+ *   contact (20B-2, optional) the dunk's rim contact time (s): a short impact shake, none under reduced motion.
  *   Leave shot undefined (or null) and the result is exactly the Phase 19 camera.
  * dt is seconds, used only by 'frame'. Events have dt = 0 and never advance a frame.
  * input is one of
@@ -22,7 +23,7 @@
  *   pinch is the change in two-pointer distance in px, height the canvas height, fov in degrees.
  * fullscreen means desktop camera controls are enabled. The shell owns focus, capture and scrolling.
  * State = { eye, target, fovDeg, yaw, pitch, mode, moving, lastFollow, avoid, vel, zoomLeft, climbLeft,
- *           blend, look, shotSide }.
+ *           blend, look, shotSide, shake }. shake = null or the { x, y, z } offset added to eye and target this frame.
  * Angles are radians except fovDeg (carried from the previous state). mode is 'follow', 'free' or 'shot'.
  * vel = { f, s, v } in m/s. blend = null or { from: { eye, look, fov }, t, dur } (a follow camera easing back
  * behind the player). look = the point the shot framing looks at (null outside 'shot'). shotSide = -1 | 1 | 0.
@@ -43,6 +44,11 @@ export const SHOT_CAMERA = Object.freeze({
     side: 3.4,          // m to the side of the drive line, from the midpoint between the player and the rim
     back: 3.3,          // m back along the drive (a three-quarter view: the player and the rim overlap less sideways)
     lift: 0.9,          // m above the look point
+    topRoom: 0.24,      // m: 20B-2 (QA F2) the look point is raised so the rim and the board sit below the top HUD ...
+    room: 1.16,         // ... and the camera moves back this much so the feet still fit
+    shake: 0.035,       // m: dunk impact shake (rim contact; none under reduced motion) ...
+    shakeTime: 0.28,    // s: ... dying out over this long
+    shakeHz: 23,        // ... at about this rate
     narrow: 1.2,        // a screen narrower than this aspect (width / height) moves the camera back ...
     farMax: 1.7,        // ... up to this many times the distance (portrait phones)
     ease: 0.2,          // s: time constant the eye and the look follow the moving framing with
@@ -76,8 +82,8 @@ function shotPose(player, side, aspect) {
     if (n < 0.3) { const h = Number(player.heading) || 0; dx = Math.sin(h); dz = Math.cos(h); n = 1; }
     const ux = dx / n, uz = dz / n, nx = -uz, nz = ux, S = SHOT_CAMERA;
     // look at the middle of everything that must stay in view: the feet (floor) up to the rim / the head (+ a margin)
-    const m = { x: (player.x + R.x) / 2, y: (Math.max(R.y, hy) + 0.35) / 2, z: (player.z + R.z) / 2 };
-    const far = aspect > 0 && aspect < S.narrow ? Math.min(S.farMax, S.narrow / aspect) : 1;
+    const m = { x: (player.x + R.x) / 2, y: (Math.max(R.y, hy) + 0.35) / 2 + S.topRoom, z: (player.z + R.z) / 2 };
+    const far = (aspect > 0 && aspect < S.narrow ? Math.min(S.farMax, S.narrow / aspect) : 1) * S.room;
     return { eye: { x: m.x + (nx * side * S.side - ux * S.back) * far, y: m.y + S.lift * far, z: m.z + (nz * side * S.side - uz * S.back) * far },
              look: { x: m.x, y: m.y, z: m.z }, nx, nz, m };
 }
@@ -90,6 +96,7 @@ function framed(player) {
 // on explicit state here. The camera tests replay identical steps against createFreeView.
 export function stepCamera(previous, player, input, dt = 0) {
     const eye = previous ? { ...previous.eye } : {};
+    if (previous && previous.shake) { eye.x -= previous.shake.x; eye.y -= previous.shake.y; eye.z -= previous.shake.z; }   // undo last frame's shake
     const vel = previous ? { ...previous.vel } : { f: 0, s: 0, v: 0 };
     let { yaw, pitch, mode = 'follow', avoid = null, zoomLeft = 0, climbLeft = 0, lastFollow, fovDeg = CAMERA3D.fov, blend = null, look = null,
           shotSide = 0 } = previous || {};
@@ -231,8 +238,21 @@ export function stepCamera(previous, player, input, dt = 0) {
     }
     const f = forward();
     const target = { x: eye.x + f.x * 10, y: eye.y + f.y * 10, z: eye.z + f.z * 10 };
+    // 20B-2: a short dunk impact shake from shot.contact (the rim contact time, s); a translation of eye and target only,
+    // taken off again at the next step; none under reduced motion, outside the shot framing or without shot.contact
+    let shake = null;
+    const sh = player && player.shot;
+    if (input.type === 'frame' && mode === 'shot' && input.reducedMotion !== true && sh && sh.anim === 'dunk' && Number.isFinite(sh.contact)) {
+        const k = Number(sh.t) - sh.contact, T = SHOT_CAMERA.shakeTime;
+        if (k >= 0 && k < T) {
+            const a = SHOT_CAMERA.shake * (1 - k / T) ** 2, w = 2 * Math.PI * SHOT_CAMERA.shakeHz * k, r = right();
+            const sy = -a * Math.sin(w), ss = 0.5 * a * Math.sin(1.37 * w + 1);
+            shake = { x: r.x * ss, y: sy, z: r.z * ss };
+            eye.x += shake.x; eye.y += shake.y; eye.z += shake.z; target.x += shake.x; target.y += shake.y; target.z += shake.z;
+        }
+    }
     const moving = Math.abs(vel.f) + Math.abs(vel.s) + Math.abs(vel.v) > 1e-3 || Math.abs(zoomLeft) > 1e-3 || Math.abs(climbLeft) > 1e-3 ||
                    mode === 'shot' || blend !== null;
     return { eye, target, fovDeg, yaw, pitch, mode, moving, lastFollow, avoid, vel, zoomLeft, climbLeft,
-             blend: blend && { from: blend.from, t: blend.t, dur: blend.dur }, look: look && { ...look }, shotSide };
+             blend: blend && { from: blend.from, t: blend.t, dur: blend.dur }, look: look && { ...look }, shotSide, shake };
 }

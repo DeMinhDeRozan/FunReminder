@@ -35,13 +35,20 @@ export function faceLevel(distance) {
     return ramp(LINES.threePointRadius + FACE.arcBuffer) + ramp(ZONES.logoFrom - FACE.ramp);
 }
 
-// The eye sets the angle. Only the feet determine the range and available landing space.
-export function faceAtPress(spot, eye, heading, rim, area) {
+// Both shot styles use the eye angle. Only automatic faceaways have a range limit.
+export function rearRimAtPress(eye, heading, rim) {
     const dx = rim.x - eye.x, dz = rim.z - eye.z;
     const facing = dx || dz ? Math.atan2(dx, dz) : heading;
     const delta = Math.atan2(Math.sin(facing - heading), Math.cos(facing - heading));
-    const amount = Math.abs(delta), distance = rimDistanceXZ(spot);
-    if (amount <= Math.PI / 2 + 1e-12 || distance > ZONES.logoFrom) return null;
+    return Math.abs(delta) > Math.PI / 2 + 1e-12 ? { facing, delta } : null;
+}
+
+export function faceAtPress(spot, eye, heading, rim, area) {
+    const rear = rearRimAtPress(eye, heading, rim);
+    if (!rear) return null;
+    const { facing, delta } = rear;
+    const shortest = Math.abs(delta), distance = rimDistanceXZ(spot, rim);
+    if (distance > ZONES.logoFrom) return null;
 
     // Ray distance to the first court edge. The locomotion area already excludes the foot margin.
     const edge = (p, v, lo, hi) => Math.abs(v) < 1e-12 ? Infinity : ((v > 0 ? hi : lo) - p) / v;
@@ -49,9 +56,13 @@ export function faceAtPress(spot, eye, heading, rim, area) {
         edge(spot.x, side * Math.cos(facing), area.minX, area.maxX),
         edge(spot.z, -side * Math.sin(facing), area.minZ, area.maxZ)));
     const space = { L: room(1), R: room(-1) };
-    const inward = space.R >= space.L ? 'R' : 'L';
-    const tie = Math.PI - amount <= FACE.tieRad;
-    const sign = tie ? (inward === 'R' ? 1 : -1) : Math.sign(delta);
+    const roomDiff = space.R - space.L;
+    const inward = roomDiff >= 0 ? 'R' : 'L';
+    const tie = Math.PI - shortest <= FACE.tieRad + 1e-12;
+    const shortSign = Math.sign(delta);
+    const sign = tie && Math.abs(roomDiff) > 1e-12 ? Math.sign(roomDiff) : shortSign;
+    // The opposite route must still finish facing the rim (e.g. 178° CW becomes 182° CCW).
+    const amount = sign === shortSign ? shortest : 2 * Math.PI - shortest;
     const preferred = sign > 0 ? 'R' : 'L';
     const level = faceLevel(distance), i = Math.min(1, Math.floor(level));
     const drift = FACE.drift[i] + (FACE.drift[i + 1] - FACE.drift[i]) * (level - i);
@@ -61,7 +72,7 @@ export function faceAtPress(spot, eye, heading, rim, area) {
 }
 
 /** horizontal distance (m) from the rim centre */
-export function rimDistanceXZ(p) { return Math.hypot(p.x - RIM.centre.x, p.z - RIM.centre.z); }
+export function rimDistanceXZ(p, rim = RIM.centre) { return Math.hypot(p.x - rim.x, p.z - rim.z); }
 
 /**
  * @param {{x:number, z:number}} spot takeoff floor point

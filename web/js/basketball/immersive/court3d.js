@@ -432,7 +432,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         const head = player ? player.boneWorld('head', headScratch) || null : undefined;
         const at = flow.attempt;
         const shot = at && at.plan.drive && !at.prank
-            ? { anim: at.plan.anim, t: at.clock.a, end: at.plan.end, target: at.plan.drive.rim.centre } : undefined;
+            ? { anim: at.plan.anim, t: at.clock.a, end: at.plan.end, target: at.plan.drive.rim.centre, contact: at.plan.drive.contact } : undefined;
         fv = stepCamera(fv, { x: loco.x, z: loco.z, heading: loco.heading, head, shot },
             { type: 'frame', fullscreen: fsCam, keys: camKeys, reducedMotion: hooks.reduced(), aspect: W / H }, dt);
         if (before !== fv.mode && fv.mode === 'free') trace('camera: free (arrows)');

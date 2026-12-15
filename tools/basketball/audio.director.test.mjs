@@ -60,7 +60,8 @@ test('LIVE manifest: every commentary line has one enabled-flagged file entry, a
     }
     assert.deepEqual(LIVE.pools.failed_shot, lines.filter(l => l.trigger === 'miss').map(l => l.id));
     const sfx = LIVE.files.filter(f => f.bus === 'sfx').map(f => f.file).sort();
-    assert.deepEqual(sfx, MANIFEST.files.filter(f => f.bus === 'sfx').map(f => f.file).sort());
+    // 20B-2: the Phase 12 effects plus DeMinh's dunk slam
+    assert.deepEqual(sfx, [...MANIFEST.files.filter(f => f.bus === 'sfx').map(f => f.file), 'sfx/dunk_sound.mp3'].sort());
 });
 test('manifest: 7 sfx + 23 commentary, exact names, explicit pool of six, every combined clip anchored', () => {
     const sfx = MANIFEST.files.filter(f => f.bus === 'sfx').map(f => f.file).sort();
@@ -427,10 +428,10 @@ test('wall and pole are never board or floor (unknown types are ignored)', () =>
     assert.deepEqual(plays(out), []);
     assert.equal(d.info(1).seq, '');
 });
-test('SFX names resolve to the seven exact files', () => {
-    const want = ['ball_swish', 'bounce', 'hit_board_and_net_then_bounce', 'hit_board_and_rim', 'hit_rim_and_net', 'hitting_rim', 'ball_hit_backboard'];
+test('SFX names resolve to the eight exact files', () => {
+    const want = ['ball_swish', 'bounce', 'hit_board_and_net_then_bounce', 'hit_board_and_rim', 'hit_rim_and_net', 'hitting_rim', 'ball_hit_backboard', 'dunk_sound'];
     assert.deepEqual(Object.values(SFX).sort(), want.slice().sort());
-    for (const id of want) assert.ok(MANIFEST.files.find(f => f.id === id && f.file === 'sfx/' + id + '.mp3'));
+    for (const id of want) assert.ok((id === 'dunk_sound' ? LIVE : MANIFEST).files.find(f => f.id === id && f.file === 'sfx/' + id + '.mp3'));
     assert.ok(DIRECTOR.rateRange[0] === 0.85 && DIRECTOR.rateRange[1] === 1.2 && DIRECTOR.sameFileGap === 0.06);
 });
 

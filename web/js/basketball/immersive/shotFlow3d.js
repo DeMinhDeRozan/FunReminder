@@ -13,7 +13,7 @@ import { PICKUP } from '../classic/court2d.js';
 import { clipForCategory } from './shooterMotion.js';
 import { createLocomotion, headingToRim } from './playerMotion.js';
 import { planDrive, planShot, createShotClock, evaluateRelease, chooseTurn, launchError } from './shotTiming.js';
-import { classifyShot, faceAtPress } from './shotZone.js';
+import { classifyShot, faceAtPress, rearRimAtPress } from './shotZone.js';
 import { shotVelocity } from './shotError.js';
 import { DRIVE, MOVE, FORM_F } from './shotTuning.js';
 
@@ -127,13 +127,14 @@ export function createShotFlow(deps) {
         const rim = moving ? moving.offsetAt(hoopTime) : { x: 0, z: 0 };
         const toB = Math.atan2(rim.x - spot.x, rim.z - spot.z);
         const eye = styleOffered() && deps.player.boneWorld('head');
-        const face = eye ? faceAtPress(spot, eye, loco.heading, rim, loco.area) : null;
         const combo = styleOffered() && (o.fade ?? fadeHeld());
+        const face = eye && !combo ? faceAtPress(spot, eye, loco.heading, rim, loco.area) : null;
         const requested = combo ? 'fadeaway' : face ? 'faceaway' : 'normal';
         const zone = classifyShot(spot, { speed: loco.speed, style: requested });
         const a = requested === 'faceaway' ? { anim: 'faceaway' } : animFor(zone.category, requested);
         const style = a.anim === 'faceaway' || a.anim === 'fadeaway' ? a.anim : 'normal';
-        const turn = a.anim !== 'fadeaway' ? null : face ? chooseTurn(loco.heading, toB, spot.z) : { sign: 1, amount: 0 };
+        const turn = a.anim !== 'fadeaway' ? null : eye && rearRimAtPress(eye, loco.heading, rim)
+            ? chooseTurn(loco.heading, toB, spot.z) : { sign: 1, amount: 0 };
         const assist = aimCorrection && difficultyId !== 'realistic';
         const options = { anim: a.anim, speed: loco.speed, distance: zone.distance, category: zone.category, turn, face,
                           clipRelease: a.release, clipDuration: a.duration, difficultyId, assist };

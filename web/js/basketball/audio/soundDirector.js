@@ -51,7 +51,8 @@ export const DIRECTOR = Object.freeze({
 
 export const SFX = Object.freeze({
     swish: 'ball_swish', bounce: 'bounce', board: 'ball_hit_backboard', rim: 'hitting_rim',
-    bank: 'hit_board_and_net_then_bounce', boardRim: 'hit_board_and_rim', rimNet: 'hit_rim_and_net'
+    bank: 'hit_board_and_net_then_bounce', boardRim: 'hit_board_and_rim', rimNet: 'hit_rim_and_net',
+    dunk: 'dunk_sound'          // 20B-2 (DeMinh): the slam at a dunk's rim contact (its release)
 });
 /** the anchor names of each combined clip, in time order (audio-manifest.json `anchors`) */
 export const CLIP_ANCHORS = Object.freeze({
@@ -523,6 +524,12 @@ export function createSoundDirector(o) {
             if (gather && pending?.ballId === gather.b.id) pending = null;
             gather = null;
             if (!announced) offer(out, b, 'release', 0, b.map.a0, b.category || '?');
+            // 20B-2 (DeMinh): a dunk's release is the hand slamming the ball through the rim: the slam sound at that
+            // moment, only when the predicted flight scores (a short dunk let go below the rim stays silent)
+            if (b.category === 'dunk' && (!b.predOK || b.pred.some(p => p.k === 'S'))) {
+                if (canPlay('sfx')) playFile(out, b, SFX.dunk, b.map.a0, 1, 1, 'dunk slam');
+                else note(ballId, 'muted', { k: 'dunk' });
+            }
             return out.concat(tick(b.map.a0));
         },
         /** the next events of this ball happen from simulation time t0, which is audio time a0 */

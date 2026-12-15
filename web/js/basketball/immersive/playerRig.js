@@ -42,7 +42,7 @@
  *   skinning, no CPU. Built once, on the first setCloth(true).
  */
 import * as THREE from '../../vendor/three/0.187.0/three.module.js';
-import { FORM_F, FADE } from './shotTuning.js';
+import { FORM_F, FADE, FACE } from './shotTuning.js';
 
 const T = THREE;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -77,12 +77,29 @@ export const CLOTH = Object.freeze({
     inward: 0.006               // m: the cloth never moves further into the body than this
 });
 
+/** Phase 20B-2 faceaway posture by level [zone 1, zone 2, zone 3] (motion only; times and lean side come from plan.face) */
+export const FACE_POSE = Object.freeze({
+    jump: Object.freeze([0.30, 0.40, 0.46]),     // m of hip rise at the apex
+    crouch: Object.freeze([0.13, 0.24, 0.20]),   // m of knee bend through the turn (deeper in zone 2)
+    roll: Object.freeze([0.42, 0.21, 0.06]),     // rad of SIDEWAYS lean (pelvis + trunk; zone 2 about half of zone 1)
+    reach: Object.freeze([0, 0.06, 0.16]),       // rad of forward reach toward the rim in the air
+    kick: Object.freeze([0.30, 0.12, 0.03]),     // m the far leg kicks out to the other side
+    forward: Object.freeze([0.12, 0.30, 0.55]),  // m of drift toward the rim between takeoff and landing
+    latShare: 0.8,                               // share of the gameplay's predicted lateral drift (FACE.drift) used
+    roomMargin: 0.08                             // m kept from plan.face.room (the court line on the lean side)
+});
+
 /** Phase 20B dribble biomechanics (motion only) */
 export const DRIBBLE = Object.freeze({
-    walkCrouch: 0.06,   // m: extra hip drop of a dribbling walk (soft knees), none when running
-    walkLean: 0.1,      // rad: extra forward lean with it
-    pushRoll: 0.06,     // rad: the trunk dips toward the ball side while the hand pushes the ball down
-    armBar: 0.85        // weight of the off arm's protective bar standing (less walking, none running)
+    /* 20B-2, from DeMinh's reference (layup.mp4 0–8 s): a taller, easier stance and walk; the off arm hangs relaxed,
+       elbow bent, hand by the hip a little forward and out (not a raised bar) */
+    standDrop: 0.17,    // m: hip drop of the standing dribble (Phase 19: 0.25)
+    standLean: 0.30,    // rad: forward lean of the standing dribble (Phase 19: 0.44)
+    walkCrouch: 0.03,   // m: extra hip drop of a dribbling walk (soft knees), none when running
+    walkLean: 0.05,     // rad: extra forward lean with it
+    pushRoll: 0.05,     // rad: the trunk dips toward the ball side while the hand pushes the ball down
+    armBar: 0.85,       // weight of the relaxed off-arm pose standing (less walking, none running)
+    offHand: Object.freeze([0.2, -0.4, 0.2])    // the off hand from its shoulder (actor frame, x toward that side)
 });
 const PITCH = [[0, 0.05], [0.18, -0.7], [0.32, -1.15], [0.5, -0.35], [0.6, 0], [0.85, 0.3], [1, 0.05]];
 const CURL = [[0, 0.13], [0.3, 0.02], [0.6, 0.1], [1, 0.13]];
@@ -97,7 +114,12 @@ export const DRIVE_MOTION = Object.freeze({
     reachAhead: { layup: 0.42, dunk: 0.30 },   // horizontal root-to-ball distance at the contact
     afterContact: { layup: 0.65, dunk: 0.3 },  // share of the air speed kept after the contact (the dunk hangs)
     cock: { layup: 0.14, dunk: 0.2 },          // s before the contact: the ball leaves the set / cocked point
-    hang: 0.2,                  // s: the dunking hand stays on the rim at most this long (less than half the drop)
+    hang: 0.10,                 // s: a one-hand dunk slaps the rim this briefly while the body flies on (no hold) ...
+    hangTwo: 0.18,              // s: ... two hands hold it (the body stops), then drop from rest; the plan's drive.hang
+                                //    wins (shotTiming moves the landing back by the hold plus the free fall) ...
+    dropMin: 0.32,              // s: ... and an older plan without hold time keeps at least this long for the drop
+    bodyMass: 80,               // kg: the rim load while hanging (rig.rimLoad, OWNERSHIP §5.8)
+    gripArc: 0.75,              // rad: a two-hand dunk holds the rim this far either side of its front point
     boardClear: 0.32,           // m: the body's root stays this far in front of the backboard face
     airSpeed: [0.3, 6.0]        // m/s: limits of the default air speed (set from the distance, see drivePath)
 });
@@ -294,9 +316,9 @@ export function createPlayerRig(gltf, o = {}) {
         const h = wp(B.Hip); h.add(local(V((1 - m) * sway * 0.14, 0, 0)));
         // Phase 20B: a dribbling walk keeps the knees soft (an athletic stance) instead of walking tall
         const soft = hasBall ? DRIBBLE.walkCrouch * (1 - k) * m : 0;
-        h.y -= lerp((hasBall ? 0.25 : 0.12) + dip, straight + lerp(0.005 + 0.035 * (1 - c), 0.1 + 0.035 * c, k), m) + bk * 0.14 + soft;
+        h.y -= lerp((hasBall ? DRIBBLE.standDrop : 0.12) + dip, straight + lerp(0.005 + 0.035 * (1 - c), 0.1 + 0.035 * c, k), m) + bk * 0.14 + soft;
         B.Hip.position.copy(B.Hip.parent.worldToLocal(h)); B.Hip.updateWorldMatrix(false, true);
-        const X = local(V(1, 0, 0)), lean = lerp(hasBall ? 0.44 : 0.12, lerp(0.08, 0.32, k), m) - bk * 0.55 + soft * DRIBBLE.walkLean / DRIBBLE.walkCrouch, hipLean = 0.32 * k * m * (1 - bk);
+        const X = local(V(1, 0, 0)), lean = lerp(hasBall ? DRIBBLE.standLean : 0.12, lerp(0.08, 0.32, k), m) - bk * 0.55 + soft * DRIBBLE.walkLean / DRIBBLE.walkCrouch, hipLean = 0.32 * k * m * (1 - bk);
         // Phase 20B: the trunk dips toward the dribbling side as the hand pushes the ball down
         const push = hasBall ? Math.sin(Math.PI * clamp(bp / 0.22, 0, 1)) * (bp < 0.22 ? 1 : 0) : 0;
         const tw = m * 0.14 * Math.sin(phase * 6.283) + sway * 0.3 * (1 - m * 0.6), roll = -sway * 0.2 * (1 - m * 0.7) - side * DRIBBLE.pushRoll * push * (cross ? 0.3 : 1);
@@ -321,8 +343,8 @@ export function createPlayerRig(gltf, o = {}) {
             if (hasBall && (dual || (cross && nx)) && m < 0.5) { oo = V(s * 0.27, 0.68, 0.4); of = V(-s * 0.2, -0.8, 0.6); on = V(-s, 0, 0.3); curl = 0.16; }
             else { oo = C(sh).add(V(s * 0.1, -len * lerp(0.97, 0.68, k * m) + Math.max(0, sw) * 0.1 + k * m * sw * 0.14, 0.05 + k * m * 0.08 + sw * lerp(0.2, 0.4, k) + 0.008 * Math.sin(time * 1.7))); of = V(-s * 0.05, -1 + k * m * 0.65, 0.15 + k * m * 0.85); on = V(-s, 0, 0); }
             // Phase 20B: the off arm (not the dribbling one, not about to take the ball) as an arm bar, by speed
-            const bar = hasBall && !(cross && nx) && !dual && s !== side ? DRIBBLE.armBar * (1 - k) * (1 - 0.55 * m) : 0;
-            if (bar > 0) { oo.lerp(C(sh).add(V(s * 0.16, -0.27, 0.3)), bar); of.lerp(V(-s * 0.35, 0.45, 0.82), bar); on.lerp(V(s * 0.45, 0.1, 0.88), bar); curl = lerp(curl, 0.2, bar); }
+            const bar = hasBall && !(cross && nx) && !dual && s !== side ? DRIBBLE.armBar * (1 - k) * (1 - 0.3 * m) : 0;
+            if (bar > 0) { const oh = DRIBBLE.offHand; oo.lerp(C(sh).add(V(s * oh[0], oh[1], oh[2])), bar); of.lerp(V(s * 0.12, -0.75, 0.65), bar); on.lerp(V(-s, 0, 0.15), bar); curl = lerp(curl, 0.3, bar); }
             const r = 1 - Math.exp(-dt * 10); hs[n].lerp(oo, r); hf[n].lerp(of, r); hn[n].lerp(on, r);
             // the dribbling hand
             const w = !hasBall ? 0 : !cross ? (s === side ? 1 : 0) : s === from ? 1 - sm((bp - 0.32) / 0.25) : sm((bp - 0.3) / 0.3);
@@ -463,6 +485,92 @@ export function createPlayerRig(gltf, o = {}) {
             : t < tl - 0.02 ? 'FOLLOW_THROUGH' : t < tl + 0.2 ? 'LANDING' : 'RECOVERY';
     }
 
+    /* ---------- Phase 20B-2: the faceaway (shot pressed with the back / side to the rim, plan.face, OWNERSHIP §5.10).
+       One continuous motion from the press: turn the shortest way on a planted pivot foot, jump at the plan's takeoff
+       (about half the turn), lean SIDEWAYS (never back) to plan.face.lean and drift that way and a little toward the
+       rim (within plan.face.room), release facing the rim at the plan's release, land, recover. The posture blends
+       continuously with plan.face.level: 0 = a clear lean, far leg kicked out, one-hand flick, lands to the side;
+       1 = half the lean, deeper knees, a strong jump forward, arm fully extended; 2 (the logo line) = shoulders only,
+       body nearly upright, a long jump forward, the ball pushed up from the chest, lands in front. ---------- */
+    function faceShot(a) {
+        const sd = shot, f = sd.timeline, t = a, seg = (x, y) => sm(clamp((t - x) / (y - x), 0, 1)); reset();
+        const z1 = clamp(1 - sd.level, 0, 1), z3 = clamp(sd.level - 1, 0, 1), z2 = 1 - z1 - z3;
+        const mix = (p, q, r) => p * z1 + q * z2 + r * z3;
+        const P_ = FACE_POSE;
+        // the turn: eased, never stopping; it finishes in the air
+        const u = clamp((t - f.turnStart) / f.turnTime, 0, 1), ease = (1 - Math.cos(Math.PI * u)) / 2;
+        const heading = sd.h0 + sd.sign * sd.amount * ease;
+        const tk = f.takeoff, tl = f.land, r = f.release;
+        const air = t > tk && t < tl ? (t - tk) / (tl - tk) : t >= tl ? 1 : 0;
+        const jump = t > tk && t < tl ? mix(P_.jump[0], P_.jump[1], P_.jump[2]) * 4 * air * (1 - air) : 0;
+        actor.rotation.y = heading;
+        if (t < tk) {                                               // the hips orbit the planted pivot foot
+            const pl = sd.pivotLocal, cs = Math.cos(heading), sn = Math.sin(heading);
+            if (sd.pivotWorld) { actor.position.x = sd.pivotWorld.x - (pl.x * cs + pl.z * sn); actor.position.z = sd.pivotWorld.z - (-pl.x * sn + pl.z * cs); }
+            sd.rootTake.set(actor.position.x, 0, actor.position.z);
+        } else {                                                    // sideways (the lean) and a little toward the rim
+            const k = sm(Math.min(1, air * 1.15));
+            actor.position.x = sd.rootTake.x + (sd.latDir.x * sd.lat + sd.fwdDir.x * sd.fwd) * k;
+            actor.position.z = sd.rootTake.z + (sd.latDir.z * sd.lat + sd.fwdDir.z * sd.fwd) * k;
+        }
+        actor.updateMatrixWorld(true);
+        // the hips: knees bend through the turn (deeper further out), push off, the jump, a landing compression
+        const load = mix(P_.crouch[0], P_.crouch[1], P_.crouch[2]);
+        const crouch = t < tk ? lerp(0.06, load, seg(0, Math.max(0.05, tk - 0.03))) * (1 - seg(tk - 0.05, tk + 0.03))
+            : t < tl - 0.03 ? 0 : t < tl + 0.16 ? 0.18 * seg(tl - 0.03, tl + 0.16) : lerp(0.18, 0, seg(tl + 0.16, f.end));
+        const h = wp(B.Hip); h.y += jump - crouch; B.Hip.position.copy(B.Hip.parent.worldToLocal(h)); B.Hip.updateWorldMatrix(false, true);
+        const X = local(V(1, 0, 0)), Z = local(V(0, 0, 1));
+        // the trunk: forward over the ball while turning, then the SIDEWAYS lean in the air (head and shoulders off to
+        // the lean side), a little forward reach toward the rim further out; upright again after the landing
+        const side = sm(seg(tk - 0.06, tk + 0.12)) * (1 - seg(tl - 0.05, tl + 0.3));
+        const roll = sd.leanSign * mix(P_.roll[0], P_.roll[1], P_.roll[2]) * side;
+        const pitch = 0.22 * (1 - seg(0, tk)) + crouch * 0.5 + mix(0, P_.reach[1], P_.reach[2]) * side;
+        // the whole body tilts (pelvis and trunk), the legs follow by IK to the feet targets
+        turn(B.Hip, Q().setFromAxisAngle(Z, roll * 0.5));
+        turn(B.Waist, Q().setFromAxisAngle(X, pitch)); turn(B.Waist, Q().setFromAxisAngle(Z, roll * 0.65));
+        const sep = sd.sign * 0.4 * Math.sin(Math.PI * u) * (1 - air);    // shoulders lead the hips through the turn
+        turn(B.Spine02, Q().setFromAxisAngle(UP, sep));
+        const look = clamp(wrap(sd.toBasket - heading), -1.1, 1.1) * seg(0, f.turnTime * 0.6);
+        turn(B.Neck, Q().setFromAxisAngle(UP, look * 0.7 - sep * 0.5)); turn(B.Neck, Q().setFromAxisAngle(X, -pitch * 0.6));
+        turn(B.Neck, Q().setFromAxisAngle(Z, -roll * 0.45));        // the eyes stay closer to level than the shoulders
+        // the feet: the pivot stays planted while the other foot steps round it; in the air the lean-side leg hangs
+        // under the hips and the far leg kicks out the other way (zone 1), both under and apart further out
+        const pivot = sd.pivotSide, freeSide = pivot === 'L' ? 'R' : 'L', ps = pivot === 'L' ? 1 : -1;
+        const feet = {}, yaw = { L: 0.12, R: 0.12 };
+        if (t < tk) {
+            const stepU = seg(0, tk), lift = 0.11 * Math.sin(Math.PI * stepU);
+            feet[pivot] = sd.pivotWorld ? V(sd.pivotWorld.x, 0.09, sd.pivotWorld.z) : world(V(sd.pivotLocal.x, 0.09, sd.pivotLocal.z));
+            feet[freeSide] = world(V(-ps * lerp(0.2, mix(0.3, 0.36, 0.32), stepU), 0.09 + lift, lerp(0.12, -0.04, stepU)));
+            yaw[pivot] = -sd.sign * sd.amount * ease * 0.15;
+        } else {
+            const ls = sd.leanSign, legLean = ls > 0 ? 'R' : 'L', farLeg = legLean === 'R' ? 'L' : 'R';
+            const kick = mix(P_.kick[0], P_.kick[1], P_.kick[2]) * Math.sin(Math.PI * clamp(air * 1.1, 0, 1)) * (1 - seg(tl - 0.12, tl));
+            const tuck = air < 1 ? mix(0.08, 0.14, 0.1) * Math.sin(Math.PI * air) : 0, spread = mix(0.15, 0.17, 0.2);
+            const sx = n => (n === 'L' ? 1 : -1);                      // +x is the actor's left
+            feet[legLean] = world(V(sx(legLean) * spread, 0.09 + jump + tuck, 0.02));
+            feet[farLeg] = world(V(sx(farLeg) * (spread + kick), 0.09 + jump + tuck * 0.6 + kick * 0.35, -0.05 - kick * 0.25));
+            if (t >= tl) { feet.L = world(V(spread, 0.09, mix(-0.02, 0.02, 0.08))); feet.R = world(V(-spread, 0.09, mix(0.04, 0.04, -0.04))); }
+        }
+        shotLegs(X, jump, feet, yaw, t > tk && t < tl ? 0.4 * Math.sin(Math.PI * air) : 0);
+        // the ball: to the chest as the turn starts, up to the set point as the body leaves the floor, released facing
+        // the rim; further out the set point drops to the chest and the release pushes forward
+        const G = V(-0.05, 1.16, 0.27);
+        const Pset = V(mix(-0.17, -0.17, -0.1), mix(1.82, 1.8, 1.36), mix(0.22, 0.24, 0.32));
+        const E = V(mix(-0.17, -0.17, -0.1), mix(2.0, 2.06, 1.72), mix(0.34, 0.42, 0.58));
+        const raise = Math.max(tk - 0.08, 0.06);
+        const b = t < f.gatherEnd ? C(sd.p0).lerp(G, seg(0, Math.max(0.05, f.gatherEnd))) : t < raise ? C(G) : t < r - 0.1 ? C(G).lerp(Pset, seg(raise, r - 0.1))
+            : C(Pset).lerp(E, Math.pow(clamp((t - (r - 0.1)) / 0.1, 0, 1), 2));
+        b.y += jump - crouch * 0.6 * (1 - seg(raise, r - 0.1));
+        if (t < f.gatherEnd) { const q = t / Math.max(0.05, f.gatherEnd); b.y += sd.vy * 0.25 * q * (1 - q) * (1 - q); }
+        // the ball goes where the leaning trunk takes the shoulders: rotate it about the hips by the same roll
+        const hl = actor.worldToLocal(wp(B.Hip)), dx = b.x - hl.x, dy = b.y - hl.y, cr = Math.cos(roll * 1.15), sr = Math.sin(roll * 1.15);
+        b.x = hl.x + dx * cr - dy * sr; b.y = hl.y + dx * sr + dy * cr;
+        shotArms(b, seg(raise, r - 0.1), seg(r - 0.18, r), seg(r, r + 0.16), seg(tl + 0.25, tl + 0.7));
+        ballLocal.copy(b);
+        label = t < f.gatherEnd ? 'GATHER' : t < tk ? 'TURNAROUND' : t < r - 0.02 ? 'TAKEOFF' : t < r + 0.04 ? 'RELEASE'
+            : t < tl - 0.02 ? 'FOLLOW_THROUGH' : t < tl + 0.2 ? 'LANDING' : 'RECOVERY';
+    }
+
     /* ---------- Logo / Full Court: the approved clips, root motion carried by the player ---------- */
     function clipShot(a) {
         const c = shot.clip, ac = shot.action;
@@ -508,7 +616,14 @@ export function createPlayerRig(gltf, o = {}) {
         s.end = Number.isFinite(d.end) ? d.end : plan.end;
         s.plantAt = Math.max(s.path.gatherStep + 0.08, d.takeoff - DRIVE_MOTION.plantLead);
         s.cock = DRIVE_MOTION.cock[plan.anim === 'dunk' ? 'dunk' : 'layup'];
-        s.hangEnd = Math.min(d.contact + DRIVE_MOTION.hang, d.contact + (d.land - d.contact) * 0.45);
+        // the body's hold on the rim: the plan's drive.hang (two hands: hold, then drop from rest; one hand: 0, the body
+        // flies on); an older plan without it: a two-hand hold that still leaves dropMin for the drop
+        const dunkPlan = plan.anim === 'dunk', legacy = DRIVE_MOTION.hangTwo;
+        s.hold = !dunkPlan ? 0 : Number.isFinite(d.hang) ? Math.max(0, d.hang)
+               : hand === 'both' ? clamp(Math.min(legacy, d.land - d.contact - DRIVE_MOTION.dropMin), 0, legacy) : 0;
+        s.air = Number.isFinite(d.air) ? d.air : d.land - d.takeoff - (Number.isFinite(d.hang) ? d.hang : 0);
+        s.hangEnd = d.contact + (dunkPlan ? Math.max(s.hold, DRIVE_MOTION.hang) : 0);   // the hand(s) let go of the rim
+        s.load = { point: { x: 0, y: 0, z: 0 }, force: { x: 0, y: 0, z: 0 }, hands: hand === 'both' ? 2 : 1, phase: 'grab' }; s.loadOn = false;
         s.footStart = { L: wp(B.LFoot, new T.Vector3()), R: wp(B.RFoot, new T.Vector3()) };
         s.footStart.L.y = s.footStart.R.y = 0.09;
         const prev = shot; shot = s;                                        // floorAt reads shot
@@ -527,13 +642,20 @@ export function createPlayerRig(gltf, o = {}) {
         actor.position.set(r.x, 0, r.z); actor.rotation.y = headingAt(t); actor.updateMatrixWorld(true);
         const g1 = sd.path.gatherStep, tP = sd.plantAt, tk = d.takeoff, tc = d.contact, tl = d.land, te = sd.end, ck = tc - sd.cock;
         // the hips: lower on the penultimate step, push off, a ballistic rise and fall, a landing compression
-        const u = clamp((t - tk) / (tl - tk), 0, 1);
-        let jump = t > tk && t < tl ? d.jump * 4 * u * (1 - u) : 0;
-        if (dunk && t > tc && t < tl) {
-            // a short hang on the rim: the body stays where the hand can hold the rim, then drops to the planned landing
-            const need = sd.rim.y + sd.rimR.tube + 0.08 - body.armLength * 0.97 - (body.shoulderY - body.hipY) - body.hipY;
-            const extra = clamp(need - jump, 0, 0.3) * seg(tc, tc + 0.05) * (1 - seg(sd.hangEnd, tl - 0.04));
-            jump += extra;
+        // the arc up to the contact is the plan's own jump (its reach at the contact never changes). Without a hold (one
+        // hand) the body flies on along that arc to the landing. With a hold (two hands) it stays where the hands hold
+        // the rim, then drops from rest: a free fall (zero speed at the start) timed to the plan's landing.
+        let jump = 0;
+        if (t > tk && t < tl) {
+            const ballistic = x => { const u = clamp((x - tk) / sd.air, 0, 1); return d.jump * 4 * u * (1 - u); };
+            if (sd.hold <= 0) { const u = clamp((t - tk) / (tl - tk), 0, 1); jump = d.jump * 4 * u * (1 - u); }
+            else {
+                const need = sd.rim.y + sd.rimR.tube + 0.08 - body.armLength * 0.97 - (body.shoulderY - body.hipY) - body.hipY;
+                const jc = ballistic(tc), H = jc + clamp(need - jc, 0, 0.3), th = tc + sd.hold;
+                if (t < tc) jump = ballistic(t);
+                else if (t < th) jump = jc + (H - jc) * seg(tc, tc + 0.05);
+                else { const q = clamp((t - th) / (tl - th), 0, 1); jump = H * (1 - q * q); }
+            }
         }
         let crouch = t < tk ? (0.07 * seg(0, g1) + 0.1 * seg(g1, tP)) * (1 - seg(tk - 0.1, tk)) : 0;
         if (t >= tl) crouch = 0.22 * seg(tl, tl + 0.12) - 0.17 * seg(tl + 0.12, tl + 0.6) - 0.05 * seg(tl + 0.6, te);
@@ -544,13 +666,17 @@ export function createPlayerRig(gltf, o = {}) {
         if (dunk) { lean = lerp(lean, sd.two ? -0.2 : -0.12, seg(tk - 0.05, ck)); lean = lerp(lean, 0.34, seg(ck, tc)); }
         else lean = lerp(lean, 0.04, seg(tk - 0.05, tc));
         lean = lerp(lean, 0.14, seg(tc, tl)) + crouch * 0.9 * (t >= tl ? 1 : 0); lean = lerp(lean, 0.06, seg(tl + 0.3, te));
+        if (dunk && t > tl) lean -= 0.12 * seg(tl + 0.08, tl + 0.32) * (1 - seg(te - 0.42, te - 0.06));     // chest up
         turn(B.Waist, Q().setFromAxisAngle(X, lean));
         const tw = sd.two ? 0 : sd.hs * ((dunk ? 0.3 : 0.16) * seg(tk - 0.12, ck) - (dunk ? 0.42 : 0.24) * seg(ck, tc)) * (1 - seg(tc + 0.05, tl));
         turn(B.Spine02, Q().setFromAxisAngle(UP, tw));
         // the head finds the target early and stays on it until the contact
         const tg = actor.worldToLocal(C(sd.target)), look = 1 - seg(tc + 0.1, tl);
         const yaw = clamp(Math.atan2(tg.x, tg.z), -0.8, 0.8) * look, pit = clamp(Math.atan2(tg.y - body.headY - jump, Math.hypot(tg.x, tg.z)), -0.3, 0.9) * look;
-        turn(B.Neck, Q().setFromAxisAngle(UP, (yaw - tw) * 0.7)); turn(B.Neck, Q().setFromAxisAngle(X, -lean * 0.7 - pit * 0.45));
+        // QA F4: at the full overhead stretch (the dunk reach and hang) the chin stays in a little and the head looks up less,
+        // so the throat does not show past the shirt collar
+        const over = dunk ? seg(ck, tc) * (1 - seg(sd.hangEnd, sd.hangEnd + 0.15)) : 0;
+        turn(B.Neck, Q().setFromAxisAngle(UP, (yaw - tw) * 0.7)); turn(B.Neck, Q().setFromAxisAngle(X, -lean * 0.7 - pit * 0.45 * (1 - 0.6 * over) + 0.2 * over));
         // the legs: the knee foot steps first (gather), the takeoff foot plants and pushes, the knee drives up, the
         // takeoff leg trails, both come under the hips and land apart
         const feet = {}, pitch = { L: 0, R: 0 }, ks = sd.knee === 'L' ? 1 : -1, airU = seg(tl - 0.2, tl);
@@ -613,12 +739,13 @@ export function createPlayerRig(gltf, o = {}) {
             let w = V(), f, nm, curl = 0.12, pole;
             // two hands on the ball over the steps (the gather), then the shooting grip
             const hold = [V(s * 0.15, -0.03, -0.06), V(-s * 0.1, 0.1, 1), V(-s, 0.2, 0.1)];
-            if (t < tk - 0.08 || (!isBall && t < tk + 0.12 && !sd.two)) {
+            const guideOff = dunk ? tk + 0.12 : ck;                 // a layup keeps both hands on the ball until it is high
+            if (t < tk - 0.08 || (!isBall && t < guideOff && !sd.two)) {
                 const gw = C(b).add(local(C(hold[0]))); w.copy(gw); f = hold[1]; nm = hold[2]; pole = V(s * 0.8, -0.6, 0.2);
                 if (!isBall && t >= tk - 0.08) {                // the guide hand on the side of the rising ball, then away
                     const q = seg(tk - 0.08, tk + 0.12);
                     w.lerp(C(b).add(local(V(s * 0.16, -0.07, -0.03))), Math.min(1, q * 2));
-                    w.lerp(world(C(sh).add(V(s * 0.3, -0.08, 0.3))), seg(tk + 0.02, tk + 0.12));
+                    w.lerp(world(C(sh).add(V(s * 0.3, -0.08, 0.3))), seg(guideOff - 0.1, guideOff));
                 }
             } else if (isBall && t <= tc + 0.02) {
                 let gf, gn;
@@ -630,8 +757,11 @@ export function createPlayerRig(gltf, o = {}) {
                 f = C(hold[1]).lerp(gf, into); nm = C(hold[2]).lerp(gn, into); curl = dunk ? 0.2 : 0.1;
                 pole = dunk ? V(-sd.hs * 0.3 * (sd.two ? 0 : 1) + s * (sd.two ? 0.5 : 0), 0.35, 0.9) : V(s * 0.45, -0.3, 0.8);
             } else if (isBall && dunk) {                          // hang on the rim, let go, the arm comes down
-                const lat = sd.two ? s * 0.13 : 0, side = V(-sd.path.dir.z, 0, sd.path.dir.x).multiplyScalar(lat);
-                const grab = C(rimFront).add(side).add(V(0, 0.05, 0)).addScaledVector(V(sd.path.dir.x, 0, sd.path.dir.z), -0.06);
+                // two hands: each on its own side of the rim's front arc (the actor's left in world is (dir.z, -dir.x);
+                // 20B-2 fix: the sides were swapped, so the arms crossed over the head)
+                const th = sd.two ? s * DRIVE_MOTION.gripArc : 0, dx = sd.path.dir.x, dz = sd.path.dir.z, rr = sd.rimR.major;
+                const grab = V(sd.rim.x + rr * (-dx * Math.cos(th) + dz * Math.sin(th)), rimFront.y + 0.05, sd.rim.z + rr * (-dz * Math.cos(th) - dx * Math.sin(th)))
+                    .addScaledVector(V(dx, 0, dz), -0.06);
                 w.copy(grab); f = V(0, -0.35, 1); nm = V(0, -1, -0.3); curl = 0.55; pole = V(s * 0.4, 0.2, 0.9);
                 const down = world(C(sh).add(V(s * 0.16, -len * 0.9, 0.12)));
                 const q = seg(sd.hangEnd, Math.max(sd.hangEnd + 0.3, tl + 0.2));
@@ -647,8 +777,23 @@ export function createPlayerRig(gltf, o = {}) {
                 w.lerp(world(C(sh).add(V(s * 0.16, -len * 0.9, 0.12))), seg(tl, tl + 0.5));
                 f = V(-s * 0.15, 0.25, 1); nm = V(-s, 0, 0.1); curl = 0.25; pole = V(s * 0.8, -0.6, 0.2);
             }
+            if (dunk && t > tl) {                                    // after the dunk: a short flex, never past the end
+                const c = seg(tl + 0.08, tl + 0.32) * (1 - seg(te - 0.42, te - 0.06));
+                w.lerp(world(C(sh).add(V(s * 0.42, -0.3, 0.16))), c); f = C(f).lerp(V(s * 0.25, 0.55, 0.8), c);
+                nm = C(nm).lerp(V(-s * 0.2, 0.3, -0.9), c); curl = lerp(curl, 0.75, c); pole = C(pole).lerp(V(s, -0.6, -0.2), c);
+            }
             hs[n].copy(actor.worldToLocal(C(w))); hf[n].copy(f); hn[n].copy(nm);
             ik(u0, e, B[n + 'Hand'], w, local(pole)); hand(n, local(C(f)), local(C(nm)), curl);
+        }
+        // the rim load while the hand(s) hold the rim (OWNERSHIP §5.8): a grab spike, the body weight, a short let-go
+        sd.loadOn = false;
+        if (dunk && t >= tc && t < sd.hangEnd + 0.08) {
+            const hold = 1 - seg(sd.hangEnd, sd.hangEnd + 0.08), g = 9.81;
+            const mag = DRIVE_MOTION.bodyMass * (g * 0.85 + 9 * (1 - seg(tc, tc + 0.06))) * hold * (sd.hold > 0 ? 1 : 0.5);   // one hand: a slap, the body flies on
+            const L = sd.load; L.point.x = rimFront.x; L.point.y = rimFront.y; L.point.z = rimFront.z;
+            L.force.x = sd.path.dir.x * 0.15 * mag; L.force.y = -mag; L.force.z = sd.path.dir.z * 0.15 * mag;
+            L.phase = t < tc + 0.06 ? 'grab' : t < sd.hangEnd ? 'hang' : 'release';
+            sd.loadOn = hold > 1e-3;
         }
         label = t < g1 ? 'GATHER' : t < tP ? 'GATHER_STEP' : t < tk ? 'TAKEOFF' : t < tc - 0.02 ? 'RISE' : t < tc + 0.06 ? (dunk ? 'DUNK' : 'LAYUP')
             : dunk && t < sd.hangEnd ? 'HANG' : t < tl ? 'DESCENT' : t < tl + 0.3 ? 'LANDING' : 'RECOVERY';
@@ -815,6 +960,22 @@ export function createPlayerRig(gltf, o = {}) {
             const cat = c.category === 'free_throw' ? 'free_throw' : c.category === 'two' ? 'two' : c.distance >= FORM_F.deepFrom ? 'deep' : 'three';
             shot.J = FORM_F.jump[cat] + FORM_F.moveJump * k; shot.jd = FORM_F.airTime[cat] + FORM_F.moveAir * k;
             shot.crouch = cat === 'free_throw' ? 0.75 : cat === 'deep' ? 1.15 : 1;
+        } else if (plan.anim === 'faceaway') {
+            const fa = plan.face;
+            if (!fa || !fa.turn || !fa.timeline) throw new Error('player-rig: face plan');
+            const lvl = clamp(Number(fa.level) || 0, 0, 2), z1 = clamp(1 - lvl, 0, 1), z3 = clamp(lvl - 1, 0, 1), z2 = 1 - z1 - z3;
+            const mix = a3 => a3[0] * z1 + a3[1] * z2 + a3[2] * z3;
+            const i = Math.min(1, Math.floor(lvl)), predicted = FACE.drift[i] + (FACE.drift[i + 1] - FACE.drift[i]) * (lvl - i);
+            const hR = c.heading + fa.turn.sign * fa.turn.amount, ls = fa.lean === 'L' ? -1 : 1;
+            Object.assign(shot, {
+                timeline: fa.timeline, level: lvl, sign: fa.turn.sign < 0 ? -1 : 1, amount: fa.turn.amount, leanSign: ls,
+                h0: c.heading, toBasket: c.toBasket, pivotSide: fa.turn.sign < 0 ? 'R' : 'L', pivotWorld: null,
+                rootTake: new T.Vector3(c.x, 0, c.z), fwdDir: { x: Math.sin(hR), z: Math.cos(hR) },
+                latDir: { x: -ls * Math.cos(hR), z: ls * Math.sin(hR) },          // right = (-cos h, sin h), left = -right
+                lat: Math.max(0, Math.min(predicted * FACE_POSE.latShare, (Number.isFinite(fa.room) ? fa.room : Infinity) - FACE_POSE.roomMargin)),
+                fwd: mix(FACE_POSE.forward)
+            });
+            shot.pivotLocal = { x: (shot.pivotSide === 'L' ? 1 : -1) * 0.17, z: 0.05 };
         } else if (plan.anim === 'fadeaway') {
             const f = plan.fade;
             shot.turn = plan.turn; shot.h0 = c.heading; shot.toBasket = c.toBasket;
@@ -867,13 +1028,15 @@ export function createPlayerRig(gltf, o = {}) {
         frame0(); restoreRaw();
         time += dt;
         if (st) { actor.position.set(st.x, 0, st.z); actor.rotation.y = st.heading; actor.updateMatrixWorld(true); }
-        if (shot.anim === 'fadeaway' && !shot.pivotWorld && a >= shot.plan.fade.turnStart - 1e-6) {
+        const pivoting = shot.anim === 'fadeaway' || shot.anim === 'faceaway';
+        if (pivoting && !shot.pivotWorld && a >= (shot.anim === 'faceaway' ? shot.timeline.turnStart : shot.plan.fade.turnStart) - 1e-6) {
             // plant the pivot foot where the hips' frame has it at the start of the turn
             const pl = shot.pivotLocal, hd = actor.rotation.y, cs = Math.cos(hd), sn = Math.sin(hd);
             shot.pivotWorld = { x: actor.position.x + pl.x * cs + pl.z * sn, z: actor.position.z - pl.x * sn + pl.z * cs };
             shot.h0 = hd;
         }
         if (shot.anim === 'fadeaway') { if (!shot.pivotWorld) { shot.rootTake.set(actor.position.x, 0, actor.position.z); } fadeShot(Math.max(a, 0)); }
+        else if (shot.anim === 'faceaway') { if (!shot.pivotWorld) { shot.rootTake.set(actor.position.x, 0, actor.position.z); } faceShot(Math.max(a, 0)); }
         else if (shot.drive) {
             if (!shot.contact && a >= shot.drive.contact - 1e-9) shot.contact = contactReport(shot);
             driveShot(Math.max(a, 0));
@@ -932,6 +1095,10 @@ export function createPlayerRig(gltf, o = {}) {
     return {
         group: actor, meshes, clips, meta, nativeHeight, scale: holder.scale.x,
         setShadows, locomotion, beginShot, shotFrame, endShot, ballWorld, markReleased, boneWorld, dispose, measureDrive, body, setCloth,
+        /** Phase 20B-2 (OWNERSHIP §5.10): the rig plays plan.anim 'faceaway' itself (no stand-in needed) */
+        supportsFaceaway: true,
+        /** Phase 20B-2 (OWNERSHIP §5.8): null, or { point, force (N), hands, phase } while a dunking hand holds the rim */
+        get rimLoad() { return shot && shot.loadOn ? shot.load : null; },
         get cloth() { return clothOn; },
         get clothInfo() { return cloth ? { on: clothOn, sectors: cloth.sectors.length, bones: cloth.bones, vertices: cloth.vertices,
                                            maxOffset: Math.max(0, ...cloth.sectors.map(c => c.off.length())) } : null; },
@@ -943,6 +1110,7 @@ export function createPlayerRig(gltf, o = {}) {
         get dribble() { return { phase: bp, side: side < 0 ? 'R' : 'L', cross, gait: phase }; },
         get shotInfo() { return shot ? { anim: shot.anim, t: shot.t, released: shot.released, drift: { ...shot.drift }, pivot: shot.pivotWorld ? { ...shot.pivotWorld } : null,
                                          pivotSide: shot.pivotSide || null, clip: shot.clip ? shot.clip.name : null,
+                                         face: shot.anim === 'faceaway' ? { level: shot.level, lean: shot.leanSign > 0 ? 'R' : 'L', lateral: shot.lat, forward: shot.fwd } : null,
                                          drive: shot.drive ? { hand: shot.hand, contact: shot.contact, shortBy: shot.shortBy, takeoffAt: { ...shot.path.takeoffAt },
                                                                contactAt: { ...shot.path.contactAt } } : null } : null; }
     };

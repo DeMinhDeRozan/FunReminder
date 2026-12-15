@@ -19,7 +19,7 @@
 <div id="gl"></div>
 <div id="hud">loading…</div>
 <div id="help"><b>Phase 19 preview</b> (the game's own modules: playerRig, playerMotion, shotTiming, shotZone, core physics).<br>
-WASD move · Shift sprint · hold Space and let go in the green · G fadeaway on/off · 1–5 teleport (FT, wing, corner, logo, full court) · ?manual=1 for scripted frames<br>
+WASD move · Shift sprint · hold Space and let go in the green · with the back / side to the rim (over 90°, up to the logo): automatic faceaway · hold N or M with Space: fadeaway · 1–5 teleport (FT, wing, corner, logo, full court) · ?manual=1 for scripted frames<br>
 <b>Phase 20B</b>: J layup · K one-hand dunk · Shift+K two-hand dunk (lab plans, auto release at the contact) · C cloth on/off</div>
 <div id="meter"><i></i><b></b></div>
 <div id="fb"></div>
@@ -29,7 +29,7 @@ import { loadShooter, SHOOTER_URL } from '../../../web/js/basketball/immersive/s
 import { createPlayerRig } from '../../../web/js/basketball/immersive/playerRig.js';
 import { createLocomotion, inputVector, headingToRim, shotState } from '../../../web/js/basketball/immersive/playerMotion.js';
 import { planShot, createShotClock, evaluateRelease, chooseTurn, meterFill, meterWindow } from '../../../web/js/basketball/immersive/shotTiming.js';
-import { classifyShot } from '../../../web/js/basketball/immersive/shotZone.js';
+import { classifyShot, faceAtPress } from '../../../web/js/basketball/immersive/shotZone.js';
 import { RIM, BACKBOARD, COURT, LINES } from '../../../web/js/basketball/core/courtSpec.js';
 import { SHOT_MANIFEST } from '../../../web/js/basketball/immersive/shooterMotion.js';
 import { labDrivePlan } from './drivePlan.js';
@@ -79,7 +79,7 @@ import('../../../web/js/basketball/core/shotLifecycle.js').then(async m => {
 
 const lab = window.lab = { ready: false, state: 'idle', log: [], gameCam: /[?&]cam=game\b/.test(location.search) };
 const keys = new Set();
-let fadeOn = false;
+let fadeOn = false;                      // N or M held (the game's fadeaway combo); lab.fade(on) for scripts
 const gltf = await loadShooter(SHOOTER_URL);
 const rig = createPlayerRig(gltf, { shadows: true, seed: 7 });
 S.add(rig.group);
@@ -97,16 +97,20 @@ function ANIM(category, style) {
 function press(at) {
     if (shot || flight || ret || !rig.hasBall) return false;
     const p = { x: loco.x, z: loco.z }, toB = headingToRim(p);
-    const z = classifyShot(p, { speed: loco.speed, style: fadeOn ? 'fadeaway' : 'normal' });
-    const a = ANIM(z.category, fadeOn ? 'fadeaway' : 'normal');
+    // the game's rules (20C): faceaway over 90° at the eye up to the logo line; N/M held: fadeaway (straight at <= 90°)
+    const eye = rig.boneWorld('head');
+    const face = faceAtPress(p, eye, loco.heading, { x: RIM.centre.x, z: RIM.centre.z }, loco.area);
+    const style = fadeOn ? 'fadeaway' : face ? 'faceaway' : 'normal';
+    const z = classifyShot(p, { speed: loco.speed, style });
+    const a = style === 'faceaway' ? { anim: 'faceaway' } : ANIM(z.category, style);
     const clip = a.clip && rig.meta && rig.meta.clips[a.clip];
-    const turn = a.anim === 'fadeaway' ? chooseTurn(loco.heading, toB, p.z) : null;
-    const plan = planShot({ anim: a.anim, speed: loco.speed, distance: z.distance, category: z.category, turn,
+    const turn = a.anim === 'fadeaway' ? (face ? chooseTurn(loco.heading, toB, p.z) : { sign: 1, amount: 0 }) : null;
+    const plan = planShot({ anim: a.anim, speed: loco.speed, distance: z.distance, category: z.category, turn, face,
                             clipRelease: clip ? clip.releaseTime : 0, clipDuration: clip ? clip.duration : 0, difficultyId: 'normal' });
     rig.beginShot(plan, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, toBasket: toB, clipName: a.clip,
                           releaseTime: clip ? clip.releaseTime : 0, category: z.category, distance: z.distance, brake: plan.fade ? (plan.fade.brake > 0 ? 1 : 0) : 0 });
     shot = { plan, clock: createShotClock(plan), t0: at, zone: z, toB, takeoff: { ...p }, v0: loco.velocity, ev: null };
-    lab.log.push({ press: at, plan: { anim: plan.anim, tIdeal: plan.tIdeal, windowMs: plan.windowMs, fade: plan.fade } });
+    lab.log.push({ press: at, plan: { anim: plan.anim, tIdeal: plan.tIdeal, windowMs: plan.windowMs, fade: plan.fade, face: plan.face } });
     return true;
 }
 /* Phase 20B: a layup / dunk from the lab's own plan (tools/basketball/preview/drivePlan.js, the proposal for 20C) */
@@ -165,7 +169,7 @@ function step(dt, now) {
     // Phase 20B: ?cam=game (or lab.gameCam = true) uses the game's camera3d with the layup / dunk framing, fed the
     // way 20C's court3d.js would feed it (player.head, heading and shot = { anim, t, end, target })
     if (lab.gameCam && !lab.camFixed) {
-        const h = rig.boneWorld('head'), sh = shot ? { anim: shot.plan.anim, t: shot.clock.a, end: shot.plan.end, target: shot.plan.drive ? shot.plan.drive.rim.centre : undefined } : null;
+        const h = rig.boneWorld('head'), sh = shot ? { anim: shot.plan.anim, t: shot.clock.a, end: shot.plan.end, target: shot.plan.drive ? shot.plan.drive.rim.centre : undefined, contact: shot.plan.drive ? shot.plan.drive.contact : undefined } : null;
         const pl = { x: loco.x, z: loco.z, heading: loco.heading, head: h ? { x: h.x, y: h.y, z: h.z } : null, shot: sh };
         lab.fv = stepCamera(lab.fv || null, pl, lab.fv ? { type: 'frame', fullscreen: false, keys: new Set(), reducedMotion: !!lab.reduced, aspect: innerWidth / innerHeight } : { type: 'reset' }, dt);
         cam.position.set(lab.fv.eye.x, lab.fv.eye.y, lab.fv.eye.z); cam.lookAt(lab.fv.target.x, lab.fv.target.y, lab.fv.target.z);
@@ -180,7 +184,7 @@ function step(dt, now) {
     lab.state = st;
     document.getElementById('hud').textContent = 'state ' + st + '\nspeed ' + loco.speed.toFixed(2) + ' m/s  heading ' + (loco.heading * 180 / Math.PI).toFixed(0) +
         '°\npos ' + loco.x.toFixed(2) + ', ' + loco.z.toFixed(2) + (shot ? '\nshot ' + shot.plan.anim + ' a ' + shot.clock.a.toFixed(3) + ' ideal ' + shot.plan.tIdeal.toFixed(3) + ' win ' + shot.plan.windowMs.toFixed(0) + ' ms · ' + shot.zone.category : '') +
-        '\nfadeaway ' + (fadeOn ? 'ON' : 'off');
+        '\nN/M (fadeaway) ' + (fadeOn ? 'held' : 'up');
     const m = document.getElementById('meter');
     if (shot && !shot.clock.fired) { const w = meterWindow(shot.plan), f = meterFill(shot.plan, shot.ev ? shot.ev.t : (now - shot.t0) / 1000);
         m.querySelector('i').style.bottom = (w.from * 100) + '%'; m.querySelector('i').style.height = ((w.to - w.from) * 100) + '%'; m.querySelector('b').style.height = (f * 100) + '%'; m.style.opacity = 1; }
@@ -189,6 +193,8 @@ function step(dt, now) {
 lab.step = (dt, n = 1) => { for (let i = 0; i < n; i++) { lab.now = (lab.now || 0) + dt * 1000; step(dt, lab.now); } R.render(S, cam); return { state: lab.state, x: loco.x, z: loco.z, v: loco.speed }; };
 lab.press = () => press(lab.now || 0); lab.drive = (kind, o) => drive(kind, o); lab.cloth = on => rig.setCloth ? rig.setCloth(on) : null; lab.up = (offsetMs) => up(offsetMs != null ? shot.t0 + offsetMs : (lab.now || 0));
 lab.render = () => R.render(S, cam);
+lab.auto = () => { if (shot) shot.clock.releaseAuto(); };
+lab.idle = () => !shot && !flight && !ret && rig.hasBall;      // the ball is back in the hand, nothing in progress   // a perfect release at the plan's own time (Shoot for me)
 lab.cam = (eye, target) => { lab.camFixed = true; cam.position.set(eye.x, eye.y, eye.z); cam.lookAt(target.x, target.y, target.z); R.render(S, cam); };
 lab.place = (x, z, h) => { loco.place({ x, z }, h); };
 lab.fade = on => { fadeOn = !!on; };
@@ -197,11 +203,11 @@ lab.ball = () => ({ x: ball.position.x, y: ball.position.y, z: ball.position.z }
 lab.ready = true;
 document.getElementById('hud').textContent = 'ready (scale ' + rig.scale.toFixed(3) + ', native ' + rig.nativeHeight.toFixed(3) + ' m)';
 addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.repeat && k === ' ') { e.preventDefault(); return; } keys.add(k);
-    if (k === ' ') { e.preventDefault(); press(e.timeStamp); } if (k === 'g') fadeOn = !fadeOn;
+    if (k === ' ') { e.preventDefault(); press(e.timeStamp); } if (k === 'n' || k === 'm') fadeOn = true;
     if (k === 'j') drive('layup'); if (k === 'k') drive('dunk', { hand: e.shiftKey ? 'both' : 'R' }); if (k === 'c' && rig.setCloth) rig.setCloth(!rig.cloth);
     const tp = { '1': [LINES.freeThrowX, 0], '2': [4.9, 4.9], '3': [0.5, 6.8], '4': [COURT.halfCourtX, 0], '5': [COURT.farBaselineX - 0.5, 0] }[k];
     if (tp) loco.place({ x: tp[0], z: tp[1] }); });
-addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); if (k === ' ') up(e.timeStamp); });
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); if (k === 'n' || k === 'm') fadeOn = false; if (k === ' ') up(e.timeStamp); });
 addEventListener('blur', () => keys.clear());
 if (!manual) { let last = performance.now(); R.setAnimationLoop(t => { const dt = Math.min(0.05, (t - last) / 1000); last = t; step(dt, t); R.render(S, cam); }); }
 else R.render(S, cam);

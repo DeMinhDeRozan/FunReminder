@@ -250,6 +250,65 @@ test('20C shortest turn, opposite lean, sideline and 180 degree tie choose real 
     assert.ok(corner.room >= 0 && corner.room < 1e-9);
 });
 
+test('20C within five degrees of a half turn, prefer room without changing the final heading', () => {
+    const area = playArea(), deg = Math.PI / 180;
+    for (const side of [-1, 1]) {
+        // Leave enough space on both sides that the sideline override cannot mask a wrong turn.
+        const spot = { x: 5, z: side * 2 };
+        const facing = Math.atan2(-spot.x, -spot.z);
+        for (const angle of [174.99, 175, 178, 180]) {
+            const heading = facing + side * angle * deg;
+            const face = faceAtPress(spot, spot, heading, RIM.centre, area);
+            const sign = angle < 175 ? -side : side;
+            assert.equal(face.turn.sign, sign, 'side ' + side + ', angle ' + angle);
+            assert.equal(face.lean, sign > 0 ? 'R' : 'L');
+            assert.equal(face.leanBy, 'turn');
+            const final = heading + face.turn.sign * face.turn.amount;
+            assert.ok(Math.abs(Math.sin((final - facing) / 2)) < 1e-12);
+        }
+    }
+    const centre = { x: 5, z: 0 };
+    const equal = faceAtPress(centre, centre, -Math.PI / 2 + 178 * deg, RIM.centre, area);
+    assert.equal(equal.turn.sign, -1); // equal space keeps the shorter turn
+});
+
+test('20C faceaway range and level use the moving rim at press, measured from the feet', () => {
+    const area = playArea(), hoop = createMovingHoop({ axis: { x: 3, z: 4 } });
+    const near = hoop.offsetAt(hoop.period / 4), far = hoop.offsetAt(3 * hoop.period / 4);
+    const pick = (d, rim) => {
+        const feet = { x: 0.6 * d, z: 0.8 * d };
+        const eye = { x: feet.x + 0.14, z: feet.z - 0.08 };
+        return faceAtPress(feet, eye, Math.atan2(3, 4), rim, area);
+    };
+    const outside = ZONES.logoFrom + 0.25, inside = ZONES.logoFrom - 0.25;
+    assert.equal(pick(outside, RIM.centre), null);
+    assert.ok(pick(outside, near));
+    assert.ok(pick(inside, RIM.centre));
+    assert.equal(pick(inside, far), null);
+    const face = pick(7.5, near);
+    assert.ok(Math.abs(face.distance - 7) < 1e-12);
+    assert.ok(Math.abs(face.level - faceLevel(7)) < 1e-12);
+    assert.notEqual(face.level, faceLevel(7.5));
+});
+
+test('20C the moving faceaway limit does not turn a held fadeaway into a straight shot', () => {
+    const { flow } = court();
+    flow.setMovingHoop(true);
+    const x = ZONES.logoFrom - 0.1;
+    flow.loco.place({ x, z: 0 }, 1.2);
+    // The FT axis runs along x. Stop with the hoop on the far side of its cycle.
+    const steps = Math.round(flow.moving.period * 60 * (flow.moving.axis.x > 0 ? 0.75 : 0.25));
+    for (let i = 0; i < steps; i++) flow.stepShot(1 / 60);
+    assert.ok(x - flow.moving.offsetAt(flow.hoopTime).x > ZONES.logoFrom);
+    assert.ok(flow.pressShot(0, { from: 'debug' }));
+    assert.equal(flow.attempt.plan.anim, 'formF');
+    flow.cancelShot('escape');
+    assert.ok(flow.pressShot(0, { from: 'debug', fade: true }));
+    assert.equal(flow.attempt.plan.anim, 'fadeaway');
+    assert.ok(flow.attempt.plan.turn.amount > 0);
+    flow.cancelShot('escape');
+});
+
 test('20C continuous faceLevel, immediate turn, face timing and difficulty windows', () => {
     assert.equal(faceLevel(0), 0);
     assert.equal(faceLevel(6.75), 0);
@@ -293,7 +352,7 @@ test('20C real rig locks face, straight and turnaround combos at press, keeps th
         assert.equal(a.plan.anim, anim);
         if (anim === 'faceaway') {
             assert.equal(a.plan.release, a.plan.face.timeline.release);
-            assert.ok(c.log.some(s => s.includes('faceaway stand-in')));
+            assert.equal(c.log.some(s => s.includes('faceaway stand-in')), !rig.supportsFaceaway);   // 20B-2: the native faceaway replaces the stand-in
             assert.ok(a.point.y > 1.6);
         }
         if (combo) assert.equal(a.plan.turn.amount === 0, heading < 0);
