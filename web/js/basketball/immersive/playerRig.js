@@ -20,6 +20,26 @@
  *
  * Actor space: the model faces +z, +x is its LEFT, y up; the actor sits on the floor at the player's position with
  * rotation.y = heading (facing (sin h, cos h)).
+ *
+ * Phase 20B (Opus). Layup and dunk, better dribble, cloth. The rig animates a plan; it never decides whether a layup or
+ * a dunk is allowed, nor its result (20C: shotTiming planShot + the physics).
+ *   Drive plan (plan.anim 'layup' | 'dunk', plan.release = drive.contact, plan.end):
+ *     plan.drive = { takeoff, contact, land, end?   s from the press; the takeoff foot leaves the floor / the ball
+ *                                                  leaves the hand (layup) or is pushed through (dunk) / both feet land
+ *                    target: {x,y,z}             the ball centre wanted at the contact (world, m)
+ *                    jump                        m of hip rise at the apex (the motion's reach depends on it)
+ *                    hand: 'R' | 'L' | 'both'    'both' = a two-hand dunk; one hand: that side's knee drives up
+ *                    rim: { centre, majorRadius, innerRadius, tubeRadius }   (core/courtSpec RIM, or a moved one)
+ *                    boardX?                     the backboard face x: the body never goes past boardX + 0.32
+ *                    speed? }                    m/s in the air (default: splits the distance evenly, drivePath)
+ *   The rig moves the actor itself (steps, flight, landing): read group.position / rotation.y back after each frame.
+ *   The ball never leaves the arm's reach: a target out of reach puts the ball where the stretched arm has it, and the
+ *   physics makes that a miss. shotInfo.drive.contact (filled at the contact frame) and measureDrive(plan, ctx)
+ *   (before the press is accepted, changes nothing) report { time, ball, velocity, reached, shortBy, reachMargin,
+ *   aboveRim, fromRimAxis, insideCylinder, movingDown }. For a dunk the court releases ballWorld() with that velocity.
+ *   body = the rig's measures (hipY, shoulderY, armLength, ballReach, standingReach...) for 20C's reach check.
+ *   setCloth(on): the shirt's hem and the shorts' legs on twin bones with a damped spring (High); off = identical
+ *   skinning, no CPU. Built once, on the first setCloth(true).
  */
 import * as THREE from '../../vendor/three/0.187.0/three.module.js';
 import { FORM_F, FADE } from './shotTuning.js';
@@ -46,8 +66,92 @@ const ballH = p => {
 };
 const handH = p => (p <= 0.18 || p >= 0.6 ? ballH(p) : p < 0.34 ? H(0.68, -2.04, 0.48, 0, (p - 0.18) / 0.16, 0.16) : H(0.48, 0, 0.62, 1.83, (p - 0.34) / 0.26, 0.26));
 const key = (p, K) => { let i = 1; while (i < K.length - 1 && p > K[i][0]) i++; const [a, x] = K[i - 1], [b, y] = K[i]; return lerp(x, y, sm((p - a) / (b - a))); };
+/** Phase 20B cloth: the shirt's hem and the shorts' legs on bones of their own (secondary motion, High only) */
+export const CLOTH = Object.freeze({
+    shirtBand: 0.12, shirtMax: 0.06,   // m of hem that moves (fully at the edge, fading up the band), how far at most
+    shortsBand: 0.09, shortsMax: 0.035,
+    levels: 8,                  // the hem's fall-off in steps (a twin bone per influence bone and step)
+    freq: 3.6, damping: 0.32,   // Hz and damping ratio of the springs (relative to the body: no lag at a steady speed)
+    drag: 0.6,                  // 1/s: a little air drag on top (flutter when running)
+    gravity: 1.2,               // m/s^2 of sag
+    inward: 0.006               // m: the cloth never moves further into the body than this
+});
+
+/** Phase 20B dribble biomechanics (motion only) */
+export const DRIBBLE = Object.freeze({
+    walkCrouch: 0.06,   // m: extra hip drop of a dribbling walk (soft knees), none when running
+    walkLean: 0.1,      // rad: extra forward lean with it
+    pushRoll: 0.06,     // rad: the trunk dips toward the ball side while the hand pushes the ball down
+    armBar: 0.85        // weight of the off arm's protective bar standing (less walking, none running)
+});
 const PITCH = [[0, 0.05], [0.18, -0.7], [0.32, -1.15], [0.5, -0.35], [0.6, 0], [0.85, 0.3], [1, 0.05]];
 const CURL = [[0, 0.13], [0.3, 0.02], [0.6, 0.1], [1, 0.13]];
+
+/* ---------- Phase 20B: layup and dunk (motion only: the plan's times, target and jump come from 20C) ---------- */
+/** how far the ball can be from the shoulder: the arm (shoulder to wrist) used up to armUse, plus wrist to ball centre */
+export const DRIVE_BODY = Object.freeze({ armUse: 0.99, gripToBall: 0.15 });
+/** motion shape (not gameplay): fractions of the plan's own times, distances in metres */
+export const DRIVE_MOTION = Object.freeze({
+    gatherStep: 0.45,           // the gather (first) step lands at this fraction of the takeoff time
+    plantLead: 0.14,            // s: the takeoff foot lands this long before it leaves the floor
+    reachAhead: { layup: 0.42, dunk: 0.30 },   // horizontal root-to-ball distance at the contact
+    afterContact: { layup: 0.65, dunk: 0.3 },  // share of the air speed kept after the contact (the dunk hangs)
+    cock: { layup: 0.14, dunk: 0.2 },          // s before the contact: the ball leaves the set / cocked point
+    hang: 0.2,                  // s: the dunking hand stays on the rim at most this long (less than half the drop)
+    boardClear: 0.32,           // m: the body's root stays this far in front of the backboard face
+    airSpeed: [0.3, 6.0]        // m/s: limits of the default air speed (set from the distance, see drivePath)
+});
+
+/**
+ * The drive's ground and air path of the actor (pure; also used by the tests and the lab).
+ * Root = the point on the floor under the hips. The body steps from where it is to the takeoff spot (velocity
+ * continuous), flies in a straight line at the air speed to the contact spot (reachAhead short of the target, on the
+ * line from the press to the target), then keeps a share of that speed and stops at the landing.
+ * @param {{ anim: 'layup'|'dunk', drive: { takeoff:number, contact:number, land:number, target:{x:number,z:number},
+ *           speed?: number } }} plan
+ * @param {{ x:number, z:number, heading:number, speed:number }} c at the press
+ * @param {number} [boardX] the backboard face (x); the root never goes past boardX + boardClear
+ */
+export function drivePath(plan, c, boardX = -Infinity) {
+    const d = plan.drive, kind = plan.anim === 'dunk' ? 'dunk' : 'layup';
+    let dx = d.target.x - c.x, dz = d.target.z - c.z, n = Math.hypot(dx, dz);
+    if (n < 1e-6) { dx = Math.sin(c.heading); dz = Math.cos(c.heading); n = 1; }
+    const ra = DRIVE_MOTION.reachAhead[kind], keep = DRIVE_MOTION.afterContact[kind];
+    // the air speed: the plan's, else the one that splits the distance evenly between the steps (whose speed goes from
+    // the run-up's to it) and the flight, so neither the steps nor the flight rush
+    const along = Math.max(0, (c.speed || 0) * (Math.sin(c.heading) * dx / n + Math.cos(c.heading) * dz / n));
+    const even = (n - ra - d.takeoff * along / 2) / (d.takeoff / 2 + (d.contact - d.takeoff));
+    const dir = { x: dx / n, z: dz / n }, vAir = d.speed > 0 ? d.speed : clamp(even, DRIVE_MOTION.airSpeed[0], DRIVE_MOTION.airSpeed[1]);
+    const contactAt = { x: d.target.x - dir.x * ra, z: d.target.z - dir.z * ra };
+    const air = d.contact - d.takeoff;
+    const takeoffAt = { x: contactAt.x - dir.x * vAir * air, z: contactAt.z - dir.z * vAir * air };
+    const v0 = { x: Math.sin(c.heading) * (c.speed || 0), z: Math.cos(c.heading) * (c.speed || 0) };
+    const tau = 0.3, post = t => vAir * keep * tau * (1 - Math.exp(-Math.max(0, t - d.contact) / tau));
+    const minX = boardX + DRIVE_MOTION.boardClear;
+    function at(t, out = {}) {
+        let x, z, vx, vz;
+        if (t <= d.takeoff) {                                   // Hermite from the press to the takeoff spot
+            const D = Math.max(1e-3, d.takeoff), u = clamp(t / D, 0, 1), u2 = u * u, u3 = u2 * u;
+            const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+            const e00 = 6 * u2 - 6 * u, e10 = 3 * u2 - 4 * u + 1, e01 = -6 * u2 + 6 * u, e11 = 3 * u2 - 2 * u;
+            x = h00 * c.x + h10 * D * v0.x + h01 * takeoffAt.x + h11 * D * dir.x * vAir;
+            z = h00 * c.z + h10 * D * v0.z + h01 * takeoffAt.z + h11 * D * dir.z * vAir;
+            vx = (e00 * c.x + e10 * D * v0.x + e01 * takeoffAt.x + e11 * D * dir.x * vAir) / D;
+            vz = (e00 * c.z + e10 * D * v0.z + e01 * takeoffAt.z + e11 * D * dir.z * vAir) / D;
+        } else if (t <= d.contact) {
+            const s = vAir * (t - d.takeoff); x = takeoffAt.x + dir.x * s; z = takeoffAt.z + dir.z * s; vx = dir.x * vAir; vz = dir.z * vAir;
+        } else {
+            const te = Math.min(t, d.land), s = post(te), v = te < d.land ? vAir * keep * Math.exp(-(te - d.contact) / tau) : 0;
+            x = contactAt.x + dir.x * s; z = contactAt.z + dir.z * s; vx = dir.x * v; vz = dir.z * v;
+        }
+        if (x < minX) { x = minX; vx = Math.max(0, vx); }
+        out.x = x; out.z = z; out.vx = vx; out.vz = vz;
+        return out;
+    }
+    const step = Math.hypot(takeoffAt.x - c.x, takeoffAt.z - c.z);
+    return { dir, vAir, heading: Math.atan2(dir.x, dir.z), takeoffAt, contactAt, landAt: at(d.land), groundDistance: step, at,
+             gatherStep: d.takeoff * DRIVE_MOTION.gatherStep };
+}
 
 /**
  * @param {object} gltf parsed shooter.glb (immersive/shooter3d.js loadShooter)
@@ -118,6 +222,16 @@ export function createPlayerRig(gltf, o = {}) {
     holder.scale.setScalar(1.55 / nativeHeight); actor.updateMatrixWorld(true);
     { const h = wp(B.Hip, new T.Vector3()), f = wp(B.LFoot, new T.Vector3()); holder.position.set(-h.x, 0.09 - f.y, -h.z); actor.updateMatrixWorld(true); }
     const footQ = { L: B.LFoot.getWorldQuaternion(new T.Quaternion()), R: B.RFoot.getWorldQuaternion(new T.Quaternion()) };
+    /* Phase 20B: the body's measures in the rest pose (actor space, metres), for the layup / dunk reach and for 20C */
+    const body = (() => {
+        const l = v => actor.worldToLocal(v), sh = { L: l(wp(B.LUpperarm, new T.Vector3())), R: l(wp(B.RUpperarm, new T.Vector3())) };
+        const arm = wp(B.RUpperarm, new T.Vector3()).distanceTo(wp(B.RForearm, new T.Vector3())) + wp(B.RForearm, new T.Vector3()).distanceTo(wp(B.RHand, new T.Vector3()));
+        const leg = wp(B.LThigh, new T.Vector3()).distanceTo(wp(B.LCalf, new T.Vector3())) + wp(B.LCalf, new T.Vector3()).distanceTo(wp(B.LFoot, new T.Vector3()));
+        const ballReach = arm * DRIVE_BODY.armUse + DRIVE_BODY.gripToBall;
+        return Object.freeze({ hipY: l(wp(B.Hip, new T.Vector3())).y, headY: l(wp(B.Head, new T.Vector3())).y, shoulderY: (sh.L.y + sh.R.y) / 2,
+                               shoulderHalf: Math.abs(sh.L.x - sh.R.x) / 2, armLength: arm, legLength: leg, ballReach,
+                               standingReach: (sh.L.y + sh.R.y) / 2 + ballReach });
+    })();
     const rest = [];
     model.traverse(x => rest.push([x, x.position.clone(), x.quaternion.clone(), x.scale.clone()]));
     const reset = () => { for (const [x, p, q, s] of rest) { x.position.copy(p); x.quaternion.copy(q); x.scale.copy(s); } actor.updateMatrixWorld(true); };
@@ -178,10 +292,14 @@ export function createPlayerRig(gltf, o = {}) {
         const c = Math.cos(4 * Math.PI * (phase - D / 2)), dip = hasBall ? 0.03 * Math.max(0, Math.sin(6.283 * (bp + 0.05))) : 0;
         const th = wp(B.LThigh), kn = wp(B.LCalf), straight = th.y - 0.09 - 0.995 * (th.distanceTo(kn) + kn.distanceTo(wp(B.LFoot)));
         const h = wp(B.Hip); h.add(local(V((1 - m) * sway * 0.14, 0, 0)));
-        h.y -= lerp((hasBall ? 0.25 : 0.12) + dip, straight + lerp(0.005 + 0.035 * (1 - c), 0.1 + 0.035 * c, k), m) + bk * 0.14;
+        // Phase 20B: a dribbling walk keeps the knees soft (an athletic stance) instead of walking tall
+        const soft = hasBall ? DRIBBLE.walkCrouch * (1 - k) * m : 0;
+        h.y -= lerp((hasBall ? 0.25 : 0.12) + dip, straight + lerp(0.005 + 0.035 * (1 - c), 0.1 + 0.035 * c, k), m) + bk * 0.14 + soft;
         B.Hip.position.copy(B.Hip.parent.worldToLocal(h)); B.Hip.updateWorldMatrix(false, true);
-        const X = local(V(1, 0, 0)), lean = lerp(hasBall ? 0.44 : 0.12, lerp(0.08, 0.32, k), m) - bk * 0.55, hipLean = 0.32 * k * m * (1 - bk);
-        const tw = m * 0.14 * Math.sin(phase * 6.283) + sway * 0.3 * (1 - m * 0.6), roll = -sway * 0.2 * (1 - m * 0.7);
+        const X = local(V(1, 0, 0)), lean = lerp(hasBall ? 0.44 : 0.12, lerp(0.08, 0.32, k), m) - bk * 0.55 + soft * DRIBBLE.walkLean / DRIBBLE.walkCrouch, hipLean = 0.32 * k * m * (1 - bk);
+        // Phase 20B: the trunk dips toward the dribbling side as the hand pushes the ball down
+        const push = hasBall ? Math.sin(Math.PI * clamp(bp / 0.22, 0, 1)) * (bp < 0.22 ? 1 : 0) : 0;
+        const tw = m * 0.14 * Math.sin(phase * 6.283) + sway * 0.3 * (1 - m * 0.6), roll = -sway * 0.2 * (1 - m * 0.7) - side * DRIBBLE.pushRoll * push * (cross ? 0.3 : 1);
         turn(B.Hip, Q().setFromAxisAngle(X, hipLean)); turn(B.Waist, Q().setFromAxisAngle(X, lean));
         turn(B.Waist, Q().setFromAxisAngle(local(V(0, 0, 1)), roll)); turn(B.Spine02, Q().setFromAxisAngle(UP, tw));
         turn(B.Neck, Q().setFromAxisAngle(X, -(lean + hipLean) * 0.8)); turn(B.Neck, Q().setFromAxisAngle(UP, -tw * 0.8));
@@ -202,6 +320,9 @@ export function createPlayerRig(gltf, o = {}) {
             let oo, of, on, curl = 0.24;
             if (hasBall && (dual || (cross && nx)) && m < 0.5) { oo = V(s * 0.27, 0.68, 0.4); of = V(-s * 0.2, -0.8, 0.6); on = V(-s, 0, 0.3); curl = 0.16; }
             else { oo = C(sh).add(V(s * 0.1, -len * lerp(0.97, 0.68, k * m) + Math.max(0, sw) * 0.1 + k * m * sw * 0.14, 0.05 + k * m * 0.08 + sw * lerp(0.2, 0.4, k) + 0.008 * Math.sin(time * 1.7))); of = V(-s * 0.05, -1 + k * m * 0.65, 0.15 + k * m * 0.85); on = V(-s, 0, 0); }
+            // Phase 20B: the off arm (not the dribbling one, not about to take the ball) as an arm bar, by speed
+            const bar = hasBall && !(cross && nx) && !dual && s !== side ? DRIBBLE.armBar * (1 - k) * (1 - 0.55 * m) : 0;
+            if (bar > 0) { oo.lerp(C(sh).add(V(s * 0.16, -0.27, 0.3)), bar); of.lerp(V(-s * 0.35, 0.45, 0.82), bar); on.lerp(V(s * 0.45, 0.1, 0.88), bar); curl = lerp(curl, 0.2, bar); }
             const r = 1 - Math.exp(-dt * 10); hs[n].lerp(oo, r); hf[n].lerp(of, r); hn[n].lerp(on, r);
             // the dribbling hand
             const w = !hasBall ? 0 : !cross ? (s === side ? 1 : 0) : s === from ? 1 - sm((bp - 0.32) / 0.25) : sm((bp - 0.3) / 0.3);
@@ -365,9 +486,318 @@ export function createPlayerRig(gltf, o = {}) {
         actor.position.x += w.x; actor.position.z += w.z; actor.updateMatrixWorld(true);
     }
 
+    /* ---------- Phase 20B: layup and dunk (one motion from the press: gather step, takeoff step, the jump with the
+       knee drive, the ball to the plan's target at the contact, a hang on the rim for a dunk, landing, recovery) ---- */
+    const headingAt = t => shot.h0 + wrap(shot.path.heading - shot.h0) * sm(t / Math.max(0.05, shot.drive.takeoff * 0.85));
+    const floorAt = (t, ox, oz, out) => {                       // a point on the floor, offset in the actor frame at time t
+        const r = shot.path.at(t, shot.tmp), h = headingAt(t), cs = Math.cos(h), sn = Math.sin(h);
+        return out.set(r.x + ox * cs + oz * sn, 0.09, r.z - ox * sn + oz * cs);
+    };
+    function setupDrive(plan, c) {
+        const d = plan.drive;
+        if (!d || !(d.takeoff > 0) || !(d.contact > d.takeoff) || !(d.land > d.contact) || !d.target || !d.rim || !d.rim.centre) throw new Error('player-rig: drive plan');
+        const hand = d.hand === 'L' ? 'L' : d.hand === 'both' ? 'both' : 'R';
+        const s = { drive: d, h0: c.heading, hand, two: hand === 'both', k: hand === 'L' ? 'L' : 'R', tmp: {},
+                    target: new T.Vector3(d.target.x, d.target.y, d.target.z),
+                    rim: new T.Vector3().copy(d.rim.centre), rimR: { major: d.rim.majorRadius, inner: d.rim.innerRadius, tube: d.rim.tubeRadius },
+                    contact: null, shortBy: 0 };
+        s.hs = s.k === 'L' ? 1 : -1;                                       // the ball hand's side (+x is the actor's left)
+        s.knee = s.k;                                                      // the ball hand's knee drives up ...
+        s.take = s.knee === 'R' ? 'L' : 'R';                               // ... off the other foot (right hand: left foot)
+        s.path = drivePath(plan, c, Number.isFinite(d.boardX) ? d.boardX : -Infinity);
+        s.end = Number.isFinite(d.end) ? d.end : plan.end;
+        s.plantAt = Math.max(s.path.gatherStep + 0.08, d.takeoff - DRIVE_MOTION.plantLead);
+        s.cock = DRIVE_MOTION.cock[plan.anim === 'dunk' ? 'dunk' : 'layup'];
+        s.hangEnd = Math.min(d.contact + DRIVE_MOTION.hang, d.contact + (d.land - d.contact) * 0.45);
+        s.footStart = { L: wp(B.LFoot, new T.Vector3()), R: wp(B.RFoot, new T.Vector3()) };
+        s.footStart.L.y = s.footStart.R.y = 0.09;
+        const prev = shot; shot = s;                                        // floorAt reads shot
+        const ks = s.knee === 'L' ? 1 : -1;
+        s.plant = { [s.knee]: floorAt(s.path.gatherStep, ks * 0.13, 0.12, new T.Vector3()), [s.take]: floorAt(s.plantAt, -ks * 0.12, 0.16, new T.Vector3()) };
+        s.land = { L: floorAt(d.land, 0.16, 0.02, new T.Vector3()), R: floorAt(d.land, -0.16, -0.04, new T.Vector3()) };
+        shot = prev;
+        return s;
+    }
+    /** a grip: the wrist and the hand's frame for a ball at b (world), from finger / palm directions in the actor frame */
+    function grip(b, f, n, out) { const ff = local(C(f).normalize()), nn = local(C(n).normalize()); return out.copy(b).addScaledVector(nn, -(R_ + 0.025)).addScaledVector(ff, -0.075); }
+    function driveShot(t) {
+        const sd = shot, d = sd.drive, dunk = sd.anim === 'dunk', seg = (x, y) => sm(clamp((t - x) / (y - x), 0, 1));
+        reset();
+        const r = sd.path.at(t, sd.tmp);
+        actor.position.set(r.x, 0, r.z); actor.rotation.y = headingAt(t); actor.updateMatrixWorld(true);
+        const g1 = sd.path.gatherStep, tP = sd.plantAt, tk = d.takeoff, tc = d.contact, tl = d.land, te = sd.end, ck = tc - sd.cock;
+        // the hips: lower on the penultimate step, push off, a ballistic rise and fall, a landing compression
+        const u = clamp((t - tk) / (tl - tk), 0, 1);
+        let jump = t > tk && t < tl ? d.jump * 4 * u * (1 - u) : 0;
+        if (dunk && t > tc && t < tl) {
+            // a short hang on the rim: the body stays where the hand can hold the rim, then drops to the planned landing
+            const need = sd.rim.y + sd.rimR.tube + 0.08 - body.armLength * 0.97 - (body.shoulderY - body.hipY) - body.hipY;
+            const extra = clamp(need - jump, 0, 0.3) * seg(tc, tc + 0.05) * (1 - seg(sd.hangEnd, tl - 0.04));
+            jump += extra;
+        }
+        let crouch = t < tk ? (0.07 * seg(0, g1) + 0.1 * seg(g1, tP)) * (1 - seg(tk - 0.1, tk)) : 0;
+        if (t >= tl) crouch = 0.22 * seg(tl, tl + 0.12) - 0.17 * seg(tl + 0.12, tl + 0.6) - 0.05 * seg(tl + 0.6, te);
+        const h = wp(B.Hip); h.y += jump - crouch; B.Hip.position.copy(B.Hip.parent.worldToLocal(h)); B.Hip.updateWorldMatrix(false, true);
+        const X = local(V(1, 0, 0)), hipY = body.hipY + jump - crouch;
+        // the trunk: forward over the steps, tall in the air (a dunk arches back to cock, then crunches), forward on landing
+        let lean = 0.16 + 0.14 * seg(0, g1);
+        if (dunk) { lean = lerp(lean, sd.two ? -0.2 : -0.12, seg(tk - 0.05, ck)); lean = lerp(lean, 0.34, seg(ck, tc)); }
+        else lean = lerp(lean, 0.04, seg(tk - 0.05, tc));
+        lean = lerp(lean, 0.14, seg(tc, tl)) + crouch * 0.9 * (t >= tl ? 1 : 0); lean = lerp(lean, 0.06, seg(tl + 0.3, te));
+        turn(B.Waist, Q().setFromAxisAngle(X, lean));
+        const tw = sd.two ? 0 : sd.hs * ((dunk ? 0.3 : 0.16) * seg(tk - 0.12, ck) - (dunk ? 0.42 : 0.24) * seg(ck, tc)) * (1 - seg(tc + 0.05, tl));
+        turn(B.Spine02, Q().setFromAxisAngle(UP, tw));
+        // the head finds the target early and stays on it until the contact
+        const tg = actor.worldToLocal(C(sd.target)), look = 1 - seg(tc + 0.1, tl);
+        const yaw = clamp(Math.atan2(tg.x, tg.z), -0.8, 0.8) * look, pit = clamp(Math.atan2(tg.y - body.headY - jump, Math.hypot(tg.x, tg.z)), -0.3, 0.9) * look;
+        turn(B.Neck, Q().setFromAxisAngle(UP, (yaw - tw) * 0.7)); turn(B.Neck, Q().setFromAxisAngle(X, -lean * 0.7 - pit * 0.45));
+        // the legs: the knee foot steps first (gather), the takeoff foot plants and pushes, the knee drives up, the
+        // takeoff leg trails, both come under the hips and land apart
+        const feet = {}, pitch = { L: 0, R: 0 }, ks = sd.knee === 'L' ? 1 : -1, airU = seg(tl - 0.2, tl);
+        const lift = (a, b, from, to, out) => { const q = seg(a, b); out.copy(from).lerp(to, q); out.y += 0.12 * Math.sin(Math.PI * clamp((t - a) / (b - a), 0, 1)); return out; };
+        const inAir = (x, y, z) => world(V(x, Math.max(0.09, y), z));
+        // knee foot
+        let kf;
+        if (t < g1) kf = lift(0, g1, sd.footStart[sd.knee], sd.plant[sd.knee], V());
+        else if (t < tP) kf = C(sd.plant[sd.knee]);
+        else if (t < tl - 0.2) kf = C(sd.plant[sd.knee]).lerp(inAir(ks * 0.11, hipY - 0.48, 0.34), seg(tP, tP + 0.22));
+        else kf = inAir(ks * 0.16, hipY - body.legLength * 0.94, 0.02).lerp(sd.land[sd.knee], seg(tl - 0.05, tl));
+        if (t >= tl - 0.2 && t < tl) kf.lerp(inAir(ks * 0.11, hipY - 0.48, 0.34), 1 - airU);
+        // takeoff foot
+        let tf;
+        if (t < g1 - 0.02) tf = C(sd.footStart[sd.take]);
+        else if (t < tP) tf = lift(g1 - 0.02, tP, sd.footStart[sd.take], sd.plant[sd.take], V());
+        else if (t < tk) tf = C(sd.plant[sd.take]);
+        else if (t < tl - 0.2) tf = C(sd.plant[sd.take]).lerp(inAir(-ks * 0.12, hipY - body.legLength * 0.9, -0.2), seg(tk, tk + 0.14));
+        else tf = inAir(-ks * 0.16, hipY - body.legLength * 0.94, -0.02).lerp(sd.land[sd.take], seg(tl - 0.05, tl));
+        if (t >= tl - 0.2 && t < tl) tf.lerp(inAir(-ks * 0.12, hipY - body.legLength * 0.9, -0.2), 1 - airU);
+        if (t >= tl) { kf = C(sd.land[sd.knee]); tf = C(sd.land[sd.take]); }
+        feet[sd.knee] = kf; feet[sd.take] = tf;
+        pitch[sd.take] = t > tk && t < tl ? 0.75 * seg(tk, tk + 0.12) * (1 - airU) : t > tP && t < tk ? 0.35 * seg(tk - 0.08, tk) : 0;
+        pitch[sd.knee] = t > tP && t < tl ? 0.45 * seg(tP, tP + 0.2) * (1 - airU) : 0;
+        for (const [s, n] of [[1, 'L'], [-1, 'R']]) {
+            ik(B[n + 'Thigh'], B[n + 'Calf'], B[n + 'Foot'], feet[n], local(V(s * 0.12, 0, 1)));
+            const f = B[n + 'Foot'], q = Q().setFromAxisAngle(X, pitch[n]).multiply(actor.quaternion).multiply(Q().setFromAxisAngle(UP, s * 0.1)).multiply(footQ[n]);
+            f.quaternion.copy(f.parent.getWorldQuaternion(Q()).invert().multiply(q)); f.updateWorldMatrix(false, true);
+        }
+        // the ball: the dribble -> the ball-hand hip (rip) -> the chest over the steps -> up to the set (layup) or
+        // cocked (dunk) point -> to the target, arriving at the contact (a dunk straight down into the rim)
+        const shW = wp(B[sd.k + 'Upperarm']), shL = actor.worldToLocal(C(shW));
+        const mid = sd.two ? actor.worldToLocal(wp(B.LUpperarm).add(wp(B.RUpperarm)).multiplyScalar(0.5)) : shL;
+        const K = dunk ? C(mid).add(V(sd.two ? 0 : -sd.hs * 0.02, sd.two ? 0.5 : 0.58, sd.two ? -0.14 : -0.1)) : C(shL).add(V(sd.hs * 0.02, 0.42, 0.3));
+        const G = V(sd.hs * 0.2, 1.0 - crouch * 0.5, 0.24), Hc = V(sd.hs * 0.06, 1.12 - crouch * 0.6, 0.3);
+        let b;
+        if (t < g1 * 0.9) { b = C(sd.p0).lerp(G, seg(0, g1 * 0.9)); const q = clamp(t / (g1 * 0.9), 0, 1); b.y += sd.vy * 0.3 * q * (1 - q) * (1 - q); }
+        else if (t < tk - 0.08) b = C(G).lerp(Hc, seg(g1 * 0.9, tk - 0.08));
+        else if (t < ck) { b = C(Hc).lerp(K, seg(tk - 0.08, ck)); b.y += jump * (1 - seg(tk - 0.08, ck)); }
+        if (b) b = world(b);
+        else {                                                   // to the target: a quadratic Bezier, accelerating in
+            const p0 = world(C(K)), p2 = C(sd.target), dv = V(sd.path.dir.x, 0, sd.path.dir.z);
+            const p1 = dunk ? C(p2).add(V(0, 0.32, 0)).addScaledVector(dv, -0.08) : C(p2).addScaledVector(dv, -0.2).add(V(0, -0.1, 0));
+            const s = Math.pow(clamp((t - ck) / (tc - ck), 0, 1), 1.5), s1 = 1 - s;
+            b = V(s1 * s1 * p0.x + 2 * s1 * s * p1.x + s * s * p2.x, s1 * s1 * p0.y + 2 * s1 * s * p1.y + s * s * p2.y, s1 * s1 * p0.z + 2 * s1 * s * p1.z + s * s * p2.z);
+            if (t > tc) b.copy(p2).addScaledVector(C(p2).sub(p1).normalize(), (t - tc) * 3);
+        }
+        // the arm's reach: the ball never leaves what the arm(s) can hold (a short dunk is a physical miss, not a snap)
+        const reach = sd.two ? Math.sqrt(Math.max(0.01, body.ballReach * body.ballReach - body.shoulderHalf * body.shoulderHalf)) : body.ballReach;
+        const from = sd.two ? world(C(mid)) : shW, dd = C(b).sub(from), dl = dd.length();
+        if (dl > reach) b.copy(from).addScaledVector(dd, reach / dl);
+        sd.shortBy = Math.max(0, dl - reach); sd.margin = reach - dl;
+        ballLocal.copy(actor.worldToLocal(C(b)));
+        // the arms
+        const air = seg(tk, tk + 0.15) * (1 - seg(tl - 0.1, tl + 0.3));
+        const rimFront = C(sd.rim).addScaledVector(V(sd.path.dir.x, 0, sd.path.dir.z), -sd.rimR.major); rimFront.y = sd.rim.y + sd.rimR.tube;
+        for (const [s, n] of [[1, 'L'], [-1, 'R']]) {
+            const isBall = sd.two || n === sd.k, u0 = B[n + 'Upperarm'], e = B[n + 'Forearm'], sh = actor.worldToLocal(wp(u0));
+            const len = wp(u0).distanceTo(wp(e)) + wp(e).distanceTo(wp(B[n + 'Hand']));
+            let w = V(), f, nm, curl = 0.12, pole;
+            // two hands on the ball over the steps (the gather), then the shooting grip
+            const hold = [V(s * 0.15, -0.03, -0.06), V(-s * 0.1, 0.1, 1), V(-s, 0.2, 0.1)];
+            if (t < tk - 0.08 || (!isBall && t < tk + 0.12 && !sd.two)) {
+                const gw = C(b).add(local(C(hold[0]))); w.copy(gw); f = hold[1]; nm = hold[2]; pole = V(s * 0.8, -0.6, 0.2);
+                if (!isBall && t >= tk - 0.08) {                // the guide hand on the side of the rising ball, then away
+                    const q = seg(tk - 0.08, tk + 0.12);
+                    w.lerp(C(b).add(local(V(s * 0.16, -0.07, -0.03))), Math.min(1, q * 2));
+                    w.lerp(world(C(sh).add(V(s * 0.3, -0.08, 0.3))), seg(tk + 0.02, tk + 0.12));
+                }
+            } else if (isBall && t <= tc + 0.02) {
+                let gf, gn;
+                if (sd.two) { gf = C(V(0, 0.8, 0.6)).lerp(V(0, 0.25, 1), seg(ck, tc)); gn = V(-s, 0, 0.15); }
+                else if (dunk) { const q = seg(ck, tc); gf = C(V(0, 1, 0.05)).lerp(V(0, 0.71, 0.71), q); gn = C(V(0, -0.05, 1)).lerp(V(0, -0.71, 0.71), q); }
+                else { const q = seg(ck, tc); gf = C(V(0, 0.45, -0.9)).lerp(V(0, 0.6, 0.8), q); gn = C(V(0, 0.9, 0.45)).lerp(V(0, 0.8, -0.6), q); }
+                const into = seg(tk - 0.08, tk + 0.06);
+                grip(b, gf, gn, w); w.lerp(C(b).add(local(C(hold[0]))), 1 - into);
+                f = C(hold[1]).lerp(gf, into); nm = C(hold[2]).lerp(gn, into); curl = dunk ? 0.2 : 0.1;
+                pole = dunk ? V(-sd.hs * 0.3 * (sd.two ? 0 : 1) + s * (sd.two ? 0.5 : 0), 0.35, 0.9) : V(s * 0.45, -0.3, 0.8);
+            } else if (isBall && dunk) {                          // hang on the rim, let go, the arm comes down
+                const lat = sd.two ? s * 0.13 : 0, side = V(-sd.path.dir.z, 0, sd.path.dir.x).multiplyScalar(lat);
+                const grab = C(rimFront).add(side).add(V(0, 0.05, 0)).addScaledVector(V(sd.path.dir.x, 0, sd.path.dir.z), -0.06);
+                w.copy(grab); f = V(0, -0.35, 1); nm = V(0, -1, -0.3); curl = 0.55; pole = V(s * 0.4, 0.2, 0.9);
+                const down = world(C(sh).add(V(s * 0.16, -len * 0.9, 0.12)));
+                const q = seg(sd.hangEnd, Math.max(sd.hangEnd + 0.3, tl + 0.2));
+                w.lerp(down, q); f = C(f).lerp(V(-s * 0.1, -0.85, 0.5), q); nm = C(nm).lerp(V(-s, 0, 0), q); curl = lerp(curl, 0.24, q);
+            } else if (isBall) {                                  // layup follow-through, then down
+                const top = world(C(sh).add(V(sd.hs * 0.02, len * 0.97, 0.22)));
+                w.copy(top); f = V(0, 0.6, 0.8); nm = V(0, 0.6, -0.8); curl = 0.14; pole = V(s * 0.45, -0.3, 0.8);
+                const q = seg(tl - 0.1, tl + 0.4);
+                w.lerp(world(C(sh).add(V(s * 0.16, -len * 0.9, 0.12))), q); f = C(f).lerp(V(-s * 0.1, -0.85, 0.5), q); nm = C(nm).lerp(V(-s, 0, 0), q);
+            } else {                                              // the free arm: out and up for balance in the air, down after
+                const up = dunk ? 0.16 : 0.12;
+                w = world(C(sh).add(V(s * (0.28 + 0.16 * air), -0.3 + up * air, 0.2 - 0.08 * air)));
+                w.lerp(world(C(sh).add(V(s * 0.16, -len * 0.9, 0.12))), seg(tl, tl + 0.5));
+                f = V(-s * 0.15, 0.25, 1); nm = V(-s, 0, 0.1); curl = 0.25; pole = V(s * 0.8, -0.6, 0.2);
+            }
+            hs[n].copy(actor.worldToLocal(C(w))); hf[n].copy(f); hn[n].copy(nm);
+            ik(u0, e, B[n + 'Hand'], w, local(pole)); hand(n, local(C(f)), local(C(nm)), curl);
+        }
+        label = t < g1 ? 'GATHER' : t < tP ? 'GATHER_STEP' : t < tk ? 'TAKEOFF' : t < tc - 0.02 ? 'RISE' : t < tc + 0.06 ? (dunk ? 'DUNK' : 'LAYUP')
+            : dunk && t < sd.hangEnd ? 'HANG' : t < tl ? 'DESCENT' : t < tl + 0.3 ? 'LANDING' : 'RECOVERY';
+    }
+    /** the ball at the contact and its velocity there (two poses), recorded once per shot */
+    function contactReport(sd) {
+        const tc = sd.drive.contact, hh = 1 / 240;
+        driveShot(tc - hh); const b0 = ballWorld(new T.Vector3()), m0 = sd.margin;
+        driveShot(tc); const b1 = ballWorld(new T.Vector3()), short = sd.shortBy, margin = Math.min(sd.margin, m0);
+        const v = b1.clone().sub(b0).divideScalar(hh), rim = sd.rim, rr = Math.hypot(b1.x - rim.x, b1.z - rim.z);
+        return Object.freeze({ time: tc, ball: { x: b1.x, y: b1.y, z: b1.z }, velocity: { x: v.x, y: v.y, z: v.z },
+                               reached: short < 1e-3, shortBy: short, reachMargin: margin,
+                               aboveRim: b1.y - (rim.y + sd.rimR.tube), fromRimAxis: rr, insideCylinder: rr < sd.rimR.inner - R_,
+                               movingDown: v.y < 0 });
+    }
+
+    /* ---------- Phase 20B: cloth on bones (shirt hem, shorts legs). Built on the first setCloth(true); off = the
+       extra bones sit exactly where their parents would put the vertices (identical skinning), no CPU ---------- */
+    let cloth = null, clothOn = false;
+    const matName = m => (Array.isArray(m.material) ? m.material[0] : m.material || {}).name || '';
+    function buildCloth() {
+        const shirt = meshes.find(m => m.isSkinnedMesh && matName(m) === 'T_shirt'), shorts = meshes.find(m => m.isSkinnedMesh && matName(m) === 'Classic_Shorts');
+        const sk0 = (shirt || shorts) && (shirt || shorts).skeleton;
+        if (!sk0) return null;
+        const saved = snap(); reset();
+        const v = new T.Vector3(), sectors = [], jobs = [];
+        function band(mesh) {
+            const n = mesh.geometry.attributes.position.count, P = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) { mesh.getVertexPosition(i, v); mesh.localToWorld(v); actor.worldToLocal(v); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; }
+            return P;
+        }
+        // a sector: one simulated point, anchored to a body bone (its rest point rides on that bone)
+        function sector(anchorBone, localPoint, max) {
+            const anchorLocal = anchorBone.worldToLocal(actor.localToWorld(localPoint.clone()));
+            const c = { anchorBone, anchorLocal, max, p: new T.Vector3(), v: new T.Vector3(), a0: new T.Vector3(), off: new T.Vector3(), init: false, bones: new Map() };
+            sectors.push(c); return c;
+        }
+        const L = CLOTH.levels;
+        if (shirt) {
+            const P = band(shirt), n = P.length / 3; let minY = Infinity, cx = 0, cz = 0, k = 0;
+            for (let i = 0; i < n; i++) minY = Math.min(minY, P[i * 3 + 1]);
+            for (let i = 0; i < n; i++) if (P[i * 3 + 1] < minY + 0.03) { cx += P[i * 3]; cz += P[i * 3 + 2]; k++; }
+            const c = sector(B.Waist, new T.Vector3(cx / k, minY + 0.02, cz / k), CLOTH.shirtMax);
+            for (let i = 0; i < n; i++) {
+                const y = P[i * 3 + 1] - minY; if (y >= CLOTH.shirtBand) continue;
+                jobs.push({ mesh: shirt, i, level: Math.round(L * Math.pow(1 - y / CLOTH.shirtBand, 1.5)), sec: c });
+            }
+        }
+        if (shorts) {
+            const P = band(shorts), n = P.length / 3;
+            for (const [sx, name] of [[1, 'LThigh'], [-1, 'RThigh']]) {
+                let minY = Infinity, cx = 0, cz = 0, k = 0;
+                for (let i = 0; i < n; i++) if (P[i * 3] * sx > 0.02) minY = Math.min(minY, P[i * 3 + 1]);
+                for (let i = 0; i < n; i++) if (P[i * 3] * sx > 0.02 && P[i * 3 + 1] < minY + 0.03) { cx += P[i * 3]; cz += P[i * 3 + 2]; k++; }
+                if (!k) continue;
+                const c = sector(B[name], new T.Vector3(cx / k, minY + 0.01, cz / k), CLOTH.shortsMax);
+                for (let i = 0; i < n; i++) {
+                    if (!(P[i * 3] * sx > 0.02)) continue;
+                    const y = P[i * 3 + 1] - minY; if (y >= CLOTH.shortsBand) continue;
+                    jobs.push({ mesh: shorts, i, level: Math.round(L * Math.pow(1 - y / CLOTH.shortsBand, 1.5)), sec: c });
+                }
+            }
+        }
+        actor.updateMatrixWorld(true);
+        // Every influence of a moving vertex is swapped for a "twin" of the same bone (a child of it, at the sector's
+        // rest point, bound so that it skins exactly like that bone); each twin carries a level (share of the sector's
+        // offset). Weights and slot counts do not change: with the cloth at rest the garment is bit-for-bit the same.
+        const bones = sk0.bones.slice(), inv = sk0.boneInverses.map(m => m.clone()), M = new T.Matrix4();
+        function twin(sec, bi, level) {
+            const key = bi * 64 + level; let cb = sec.bones.get(key);
+            if (cb) return cb;
+            const parent = sk0.bones[bi], b = new T.Bone(); b.name = 'FR_Cloth_' + bones.length; parent.add(b);
+            b.position.copy(parent.worldToLocal(sec.anchorBone.localToWorld(sec.anchorLocal.clone()))); b.updateMatrixWorld(true);
+            inv.push(M.copy(b.matrixWorld).invert().multiply(parent.matrixWorld).multiply(sk0.boneInverses[bi]).clone());
+            cb = { bone: b, index: bones.length, restLocal: b.position.clone(), share: level / L }; bones.push(b); sec.bones.set(key, cb);
+            return cb;
+        }
+        const plan = new Map();                                          // mesh -> [[vertex, slot, twin index]]
+        for (const jb of jobs) {
+            if (!(jb.level > 0)) continue;
+            const IA = jb.mesh.geometry.attributes.skinIndex.array, WA = jb.mesh.geometry.attributes.skinWeight.array, o = jb.i * 4;
+            let l = plan.get(jb.mesh); if (!l) plan.set(jb.mesh, l = []);
+            for (let q = 0; q < 4; q++) if (WA[o + q] > 0) l.push([o + q, twin(jb.sec, IA[o + q], jb.level).index]);
+        }
+        const sk = new T.Skeleton(bones, inv);
+        for (const [mesh, l] of plan) {
+            const old = mesh.geometry.attributes.skinIndex;
+            const IA = bones.length > 256 && old.array instanceof Uint8Array ? Uint16Array.from(old.array) : old.array;
+            for (const [at, idx] of l) IA[at] = idx;
+            if (IA !== old.array) mesh.geometry.setAttribute('skinIndex', new T.BufferAttribute(IA, 4)); else old.needsUpdate = true;
+            mesh.bind(sk, mesh.bindMatrix);
+        }
+        rest.forEach(([x], i) => { x.quaternion.copy(saved[i][0]); x.position.copy(saved[i][1]); }); actor.updateMatrixWorld(true);
+        return { sectors, skeleton: sk, bones: bones.length - sk0.bones.length, vertices: jobs.filter(j => j.level > 0).length };
+    }
+    const _a = new T.Vector3(), _o = new T.Vector3(), _r = new T.Vector3(), _hip = new T.Vector3();
+    const _m3 = new T.Matrix3(), _d = new T.Vector3(), _byParent = new Map();
+    function placeClothBones(sec, off) {                                // every twin moves by its share of the sector's world offset
+        _byParent.clear();
+        for (const cb of sec.bones.values()) {
+            const b = cb.bone; b.position.copy(cb.restLocal);
+            if (off) {
+                let d = _byParent.get(b.parent);                         // the offset in the parent's frame, once per parent
+                if (!d) { d = _d.copy(off).applyMatrix3(_m3.setFromMatrix4(b.parent.matrixWorld).invert()).clone(); _byParent.set(b.parent, d); }
+                b.position.addScaledVector(d, cb.share);
+            }
+            b.updateMatrixWorld();
+        }
+    }
+    function clothStep(dt) {
+        if (!cloth || !clothOn) return;
+        dt = clamp(dt, 0, 1 / 20);
+        const w = 2 * Math.PI * CLOTH.freq, kk = w * w, cd = 2 * CLOTH.damping * w;
+        B.Hip.getWorldPosition(_hip);
+        for (const c of cloth.sectors) {
+            c.anchorBone.localToWorld(_a.copy(c.anchorLocal));
+            if (!c.init || c.p.distanceToSquared(_a) > 0.25 || !(dt > 0)) { c.p.copy(_a); c.v.set(0, 0, 0); c.a0.copy(_a); c.init = true; }
+            else {
+                const vax = (_a.x - c.a0.x) / dt, vay = (_a.y - c.a0.y) / dt, vaz = (_a.z - c.a0.z) / dt;   // the anchor's velocity
+                const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
+                for (let i = 0; i < n; i++) {
+                    const ax = (_a.x - c.p.x) * kk - (c.v.x - vax) * cd - c.v.x * CLOTH.drag;
+                    const ay = (_a.y - c.p.y) * kk - (c.v.y - vay) * cd - c.v.y * CLOTH.drag - CLOTH.gravity;
+                    const az = (_a.z - c.p.z) * kk - (c.v.z - vaz) * cd - c.v.z * CLOTH.drag;
+                    c.v.x += ax * h; c.v.y += ay * h; c.v.z += az * h; c.p.addScaledVector(c.v, h);
+                }
+                c.a0.copy(_a);
+            }
+            // limits: not too far, and (almost) never into the body
+            _o.copy(c.p).sub(_a); const len = _o.length(); if (len > c.max) _o.multiplyScalar(c.max / len);
+            _r.set(_a.x - _hip.x, 0, _a.z - _hip.z); const rl = _r.length();
+            if (rl > 1e-4) { _r.divideScalar(rl); const d = _o.dot(_r); if (d < -CLOTH.inward) _o.addScaledVector(_r, -CLOTH.inward - d); }
+            c.p.copy(_a).add(_o); c.off.copy(_o);
+            placeClothBones(c, _o);
+        }
+    }
+    /** Low / High: cloth off (default) or on; the first "on" builds it (once) */
+    function setCloth(on) {
+        on = !!on;
+        if (on && !cloth) { try { cloth = buildCloth(); } catch (e) { cloth = null; } }
+        clothOn = on && !!cloth;
+        if (cloth && !clothOn) for (const c of cloth.sectors) { placeClothBones(c, null); c.init = false; c.off.set(0, 0, 0); }
+        return clothOn;
+    }
+
     /* ---------- public ---------- */
     /**
-     * Start a shot from the current pose. Kinds: 'formF' | 'clip' | 'fadeaway'.
+     * Start a shot from the current pose. Kinds: 'formF' | 'clip' | 'fadeaway' | 'layup' | 'dunk' (Phase 20B: plan.drive,
+     * see "Drive plan" at the top of this file; the rig moves the actor itself, like the fadeaway).
      * @param {object} plan immersive/shotTiming.js planShot
      * @param {{ x:number, z:number, heading:number, speed:number, toBasket:number, clipName?: string, releaseTime?: number,
      *           category: string, distance: number, brake?: number }} c
@@ -375,10 +805,13 @@ export function createPlayerRig(gltf, o = {}) {
     function beginShot(plan, c) {
         frame0(); restoreRaw();
         const p0 = new T.Vector3().copy(ballLocal);
-        startFade(plan.anim === 'clip' ? 0.25 : 0.35);
+        const drive = plan.anim === 'layup' || plan.anim === 'dunk';
+        const ds = drive ? setupDrive(plan, c) : null;                 // validates the plan before anything changes
+        startFade(plan.anim === 'clip' ? 0.25 : drive ? 0.22 : 0.35);
         const k = clamp((c.speed - 1.5) / 2.8, 0, 1);
         shot = { plan, anim: plan.anim, t: 0, p0, vy, k, released: false, drift: { x: 0, z: 0 } };
-        if (plan.anim === 'formF') {
+        if (drive) Object.assign(shot, ds);
+        else if (plan.anim === 'formF') {
             const cat = c.category === 'free_throw' ? 'free_throw' : c.category === 'two' ? 'two' : c.distance >= FORM_F.deepFrom ? 'deep' : 'three';
             shot.J = FORM_F.jump[cat] + FORM_F.moveJump * k; shot.jd = FORM_F.airTime[cat] + FORM_F.moveAir * k;
             shot.crouch = cat === 'free_throw' ? 0.75 : cat === 'deep' ? 1.15 : 1;
@@ -405,6 +838,26 @@ export function createPlayerRig(gltf, o = {}) {
         }
         label = plan.anim === 'fadeaway' && plan.fade.brake > 0 ? 'BRAKING' : 'GATHER';
     }
+    /**
+     * Phase 20B, for 20C's checks BEFORE the press is accepted / the takeoff: what this plan's motion would do from the
+     * current pose, without changing anything (the pose, the shot in progress and the blend are restored).
+     * @returns {{ contact: object, takeoffAt: {x,z}, contactAt: {x,z}, landAt: {x,z}, groundDistance: number, airSpeed: number }}
+     */
+    function measureDrive(plan, c) {
+        const saved = { shot, fade, raw, label, pos: actor.position.clone(), rot: actor.rotation.y, bones: snap(), ball: ballLocal.clone() };
+        try {
+            frame0(); restoreRaw(); fade = null;
+            const ds = setupDrive(plan, c);
+            shot = Object.assign({ plan, anim: plan.anim, t: 0, p0: ballLocal.clone(), vy, k: 0, released: false, drift: { x: 0, z: 0 } }, ds);
+            const contact = contactReport(shot), p = shot.path;
+            return { contact, takeoffAt: { ...p.takeoffAt }, contactAt: { ...p.contactAt }, landAt: { x: p.landAt.x, z: p.landAt.z },
+                     groundDistance: p.groundDistance, airSpeed: p.vAir, heading: p.heading };
+        } finally {
+            shot = saved.shot; fade = saved.fade; raw = saved.raw; label = saved.label;
+            rest.forEach(([x], i) => { x.quaternion.copy(saved.bones[i][0]); x.position.copy(saved.bones[i][1]); });
+            actor.position.copy(saved.pos); actor.rotation.y = saved.rot; ballLocal.copy(saved.ball); actor.updateMatrixWorld(true);
+        }
+    }
 
     /**
      * One shot frame at animation time a (s). The court moves the actor for Form F (momentum drift, facing); the
@@ -421,9 +874,14 @@ export function createPlayerRig(gltf, o = {}) {
             shot.h0 = hd;
         }
         if (shot.anim === 'fadeaway') { if (!shot.pivotWorld) { shot.rootTake.set(actor.position.x, 0, actor.position.z); } fadeShot(Math.max(a, 0)); }
+        else if (shot.drive) {
+            if (!shot.contact && a >= shot.drive.contact - 1e-9) shot.contact = contactReport(shot);
+            driveShot(Math.max(a, 0));
+        }
         else if (shot.anim === 'clip') clipShot(a);
         else formShot(a);
         blend(dt);
+        clothStep(dt);
         shot.t = a;
         ballSpin += dt * 2;
         return hasBall();
@@ -446,6 +904,7 @@ export function createPlayerRig(gltf, o = {}) {
         actor.position.set(st.x, 0, st.z); actor.rotation.y = st.heading; actor.updateMatrixWorld(true);
         pose(dt, st);
         blend(dt);
+        clothStep(dt);
     }
     function hasBall() { return !!shot ? !shot.released : hasBallNow; }
     /** the ball (world) as the hands / dribble have it now */
@@ -472,7 +931,10 @@ export function createPlayerRig(gltf, o = {}) {
 
     return {
         group: actor, meshes, clips, meta, nativeHeight, scale: holder.scale.x,
-        setShadows, locomotion, beginShot, shotFrame, endShot, ballWorld, markReleased, boneWorld, dispose,
+        setShadows, locomotion, beginShot, shotFrame, endShot, ballWorld, markReleased, boneWorld, dispose, measureDrive, body, setCloth,
+        get cloth() { return clothOn; },
+        get clothInfo() { return cloth ? { on: clothOn, sectors: cloth.sectors.length, bones: cloth.bones, vertices: cloth.vertices,
+                                           maxOffset: Math.max(0, ...cloth.sectors.map(c => c.off.length())) } : null; },
         get hasBall() { return hasBall(); },
         get inShot() { return !!shot; },
         get blending() { return fade !== null; },
@@ -480,6 +942,8 @@ export function createPlayerRig(gltf, o = {}) {
         get ballSpin() { return ballSpin; },
         get dribble() { return { phase: bp, side: side < 0 ? 'R' : 'L', cross, gait: phase }; },
         get shotInfo() { return shot ? { anim: shot.anim, t: shot.t, released: shot.released, drift: { ...shot.drift }, pivot: shot.pivotWorld ? { ...shot.pivotWorld } : null,
-                                         pivotSide: shot.pivotSide || null, clip: shot.clip ? shot.clip.name : null } : null; }
+                                         pivotSide: shot.pivotSide || null, clip: shot.clip ? shot.clip.name : null,
+                                         drive: shot.drive ? { hand: shot.hand, contact: shot.contact, shortBy: shot.shortBy, takeoffAt: { ...shot.path.takeoffAt },
+                                                               contactAt: { ...shot.path.contactAt } } : null } : null; }
     };
 }

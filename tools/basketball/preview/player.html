@@ -19,7 +19,8 @@
 <div id="gl"></div>
 <div id="hud">loading…</div>
 <div id="help"><b>Phase 19 preview</b> (the game's own modules: playerRig, playerMotion, shotTiming, shotZone, core physics).<br>
-WASD move · Shift sprint · hold Space and let go in the green · G fadeaway on/off · 1–5 teleport (FT, wing, corner, logo, full court) · ?manual=1 for scripted frames</div>
+WASD move · Shift sprint · hold Space and let go in the green · G fadeaway on/off · 1–5 teleport (FT, wing, corner, logo, full court) · ?manual=1 for scripted frames<br>
+<b>Phase 20B</b>: J layup · K one-hand dunk · Shift+K two-hand dunk (lab plans, auto release at the contact) · C cloth on/off</div>
 <div id="meter"><i></i><b></b></div>
 <div id="fb"></div>
 <script type="module">
@@ -31,6 +32,8 @@ import { planShot, createShotClock, evaluateRelease, chooseTurn, meterFill, mete
 import { classifyShot } from '../../../web/js/basketball/immersive/shotZone.js';
 import { RIM, BACKBOARD, COURT, LINES } from '../../../web/js/basketball/core/courtSpec.js';
 import { SHOT_MANIFEST } from '../../../web/js/basketball/immersive/shooterMotion.js';
+import { labDrivePlan } from './drivePlan.js';
+import { stepCamera } from '../../../web/js/basketball/immersive/camera3d.js';
 
 const manual = /[?&]manual=1\b/.test(location.search);
 const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -71,9 +74,10 @@ import('../../../web/js/basketball/core/shotLifecycle.js').then(async m => {
     const { dynamicPosition } = await import('../../../web/js/basketball/core/positions.js');
     const world = createWorld(undefined, createCourtColliders({ walls: true }));
     lab.physics = { lc: m.createShotLifecycle({ world }), solve: createSolver(world.params, releaseSpin), releaseSpin, dynamicPosition };
+    lab.physics.lc.on('shot:result', r => lab.log.push({ result: { made: r.made, kind: r.kind, reason: r.reason, rim: r.rimContacts, board: r.boardContacts } }));
 });
 
-const lab = window.lab = { ready: false, state: 'idle', log: [] };
+const lab = window.lab = { ready: false, state: 'idle', log: [], gameCam: /[?&]cam=game\b/.test(location.search) };
 const keys = new Set();
 let fadeOn = false;
 const gltf = await loadShooter(SHOOTER_URL);
@@ -105,6 +109,19 @@ function press(at) {
     lab.log.push({ press: at, plan: { anim: plan.anim, tIdeal: plan.tIdeal, windowMs: plan.windowMs, fade: plan.fade } });
     return true;
 }
+/* Phase 20B: a layup / dunk from the lab's own plan (tools/basketball/preview/drivePlan.js, the proposal for 20C) */
+function drive(kind, o = {}) {
+    if (shot || flight || ret || !rig.hasBall) return null;
+    const p = { x: loco.x, z: loco.z }, toB = headingToRim(p);
+    const ctx = { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, toBasket: toB };
+    const plan = labDrivePlan(kind, rig, ctx, o);
+    const z = classifyShot(p, { speed: loco.speed, style: 'normal' });
+    rig.beginShot(plan, ctx);
+    shot = { plan, clock: createShotClock(plan), t0: lab.now || 0, zone: z, toB, takeoff: { ...plan.drive.takeoffAt }, v0: loco.velocity, ev: null, drive: true };
+    shot.clock.releaseAuto();
+    lab.log.push({ press: lab.now || 0, plan: { anim: plan.anim, drive: plan.drive, measured: plan.measured } });
+    return plan;
+}
 function up(at) { if (!shot || shot.ev) return; const t = (at - shot.t0) / 1000; shot.ev = evaluateRelease(shot.plan, t); shot.clock.release(shot.ev.t);
     document.getElementById('fb').textContent = shot.ev.label + ' (' + Math.round(shot.ev.offsetMs) + ' ms)'; }
 function fire() {
@@ -112,9 +129,11 @@ function fire() {
     rig.markReleased();
     const ph = lab.physics; if (!ph) return;
     const pos = ph.dynamicPosition(shot.takeoff, shot.zone.category, P, shot.zone.zoneId);
-    const sol = ph.solve(P, pos);
-    flight = { id: ph.lc.release({ position: pos, point: { x: P.x, y: P.y, z: P.z }, velocity: sol.velocity, angularVelocity: ph.releaseSpin(sol.velocity) }), t: 0 };
-    lab.log.push({ release: shot.clock.firedAt, point: { x: P.x, y: P.y, z: P.z }, made: sol.made });
+    const c = shot.drive ? rig.shotInfo.drive.contact : null;
+    // a dunk leaves with the animated ball's own velocity (straight down into the rim); a layup is solved from its release point
+    const sol = c && shot.plan.anim === 'dunk' ? { velocity: c.velocity, made: null } : ph.solve(P, pos);
+    flight = { id: ph.lc.release({ position: pos, point: { x: P.x, y: P.y, z: P.z }, velocity: sol.velocity, angularVelocity: c && shot.plan.anim === 'dunk' ? { x: 0, y: 0, z: 0 } : ph.releaseSpin(sol.velocity) }), t: 0 };
+    lab.log.push({ release: shot.clock.firedAt, point: { x: P.x, y: P.y, z: P.z }, made: sol.made, contact: c });
 }
 function step(dt, now) {
     let ix = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0), iy = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0);
@@ -143,8 +162,17 @@ function step(dt, now) {
         ball.position.copy(ret.from).lerp(target, u); ball.position.y += 0.6 * Math.sin(Math.PI * u);
         if (u >= 1) ret = null;
     } else ball.position.copy(rig.ballWorld(new THREE.Vector3()));
+    // Phase 20B: ?cam=game (or lab.gameCam = true) uses the game's camera3d with the layup / dunk framing, fed the
+    // way 20C's court3d.js would feed it (player.head, heading and shot = { anim, t, end, target })
+    if (lab.gameCam && !lab.camFixed) {
+        const h = rig.boneWorld('head'), sh = shot ? { anim: shot.plan.anim, t: shot.clock.a, end: shot.plan.end, target: shot.plan.drive ? shot.plan.drive.rim.centre : undefined } : null;
+        const pl = { x: loco.x, z: loco.z, heading: loco.heading, head: h ? { x: h.x, y: h.y, z: h.z } : null, shot: sh };
+        lab.fv = stepCamera(lab.fv || null, pl, lab.fv ? { type: 'frame', fullscreen: false, keys: new Set(), reducedMotion: !!lab.reduced, aspect: innerWidth / innerHeight } : { type: 'reset' }, dt);
+        cam.position.set(lab.fv.eye.x, lab.fv.eye.y, lab.fv.eye.z); cam.lookAt(lab.fv.target.x, lab.fv.target.y, lab.fv.target.z);
+        if (cam.fov !== lab.fv.fovDeg) { cam.fov = lab.fv.fovDeg; cam.updateProjectionMatrix(); }
+    }
     // follow camera (translation only)
-    if (!lab.camFixed) { cam.position.set(loco.x + camOff.x, camOff.y, loco.z + camOff.z); cam.lookAt(loco.x - 2.5, 1.1, loco.z * 0.7); }
+    else if (!lab.camFixed) { cam.position.set(loco.x + camOff.x, camOff.y, loco.z + camOff.z); cam.lookAt(loco.x - 2.5, 1.1, loco.z * 0.7); }
     const d = new THREE.Vector3(); cam.getWorldDirection(d); camYaw = Math.atan2(d.x, d.z);
     sun.target.position.set(loco.x, 0, loco.z); sun.position.set(loco.x + 6, 12, loco.z + 6);
     // HUD + meter
@@ -159,7 +187,7 @@ function step(dt, now) {
     else m.style.opacity = 0.25;
 }
 lab.step = (dt, n = 1) => { for (let i = 0; i < n; i++) { lab.now = (lab.now || 0) + dt * 1000; step(dt, lab.now); } R.render(S, cam); return { state: lab.state, x: loco.x, z: loco.z, v: loco.speed }; };
-lab.press = () => press(lab.now || 0); lab.up = (offsetMs) => up(offsetMs != null ? shot.t0 + offsetMs : (lab.now || 0));
+lab.press = () => press(lab.now || 0); lab.drive = (kind, o) => drive(kind, o); lab.cloth = on => rig.setCloth ? rig.setCloth(on) : null; lab.up = (offsetMs) => up(offsetMs != null ? shot.t0 + offsetMs : (lab.now || 0));
 lab.render = () => R.render(S, cam);
 lab.cam = (eye, target) => { lab.camFixed = true; cam.position.set(eye.x, eye.y, eye.z); cam.lookAt(target.x, target.y, target.z); R.render(S, cam); };
 lab.place = (x, z, h) => { loco.place({ x, z }, h); };
@@ -170,6 +198,7 @@ lab.ready = true;
 document.getElementById('hud').textContent = 'ready (scale ' + rig.scale.toFixed(3) + ', native ' + rig.nativeHeight.toFixed(3) + ' m)';
 addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.repeat && k === ' ') { e.preventDefault(); return; } keys.add(k);
     if (k === ' ') { e.preventDefault(); press(e.timeStamp); } if (k === 'g') fadeOn = !fadeOn;
+    if (k === 'j') drive('layup'); if (k === 'k') drive('dunk', { hand: e.shiftKey ? 'both' : 'R' }); if (k === 'c' && rig.setCloth) rig.setCloth(!rig.cloth);
     const tp = { '1': [LINES.freeThrowX, 0], '2': [4.9, 4.9], '3': [0.5, 6.8], '4': [COURT.halfCourtX, 0], '5': [COURT.farBaselineX - 0.5, 0] }[k];
     if (tp) loco.place({ x: tp[0], z: tp[1] }); });
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); if (k === ' ') up(e.timeStamp); });

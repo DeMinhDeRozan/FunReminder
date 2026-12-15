@@ -24,6 +24,21 @@ export const MOVE = freeze({
     shotGlideRate: 2.2         // 1/s: speed bleed while a normal shot gathers (momentum kept, no dead stop)
 });
 
+/** Phase 20C. A drive starts on the normal shot input. Distances are at the gather.
+ * Jump is the rig's hip rise, not a reach guarantee. Both finishes must pass its IK probe. */
+export const DRIVE = freeze({
+    dunk:  { near: 1.9, far: 4.1, speed: MOVE.runAbove, alignment: 0.85, jump: 1.17, contact: 0.56, offset: 0.04 },
+    layup: { near: 1.5, far: 3.4, speed: 1.0, alignment: 0.65, jump: 0.90, contact: 0.44, offset: 0.60 },
+    oneHandSpeed: 4.0, oneHandRise: 0.03,         // faster run-up adds hip rise for the one-hand finish
+    margin: 0.02, boardClear: 0.32,               // reach reserve and body clearance
+    above: 0.01, layupHeight: 2.78,                 // dunk bottom above ring, layup ball centre
+    gather: 0.42, extraAfter: 2.5, extraPerM: 0.05, recovery: 0.75,
+    layupLaunch: { speedRange: { min: 1, max: 6 }, angleRangeDeg: { min: 25, max: 80 } },
+    // Steeper arcs clear the near lip as it moves toward the shooter. On a
+    // 5 m/s range, 18 bisections already resolve speed to within 0.00002 m/s.
+    movingLayup: { startAtHoop: true, preferredAnglesDeg: [72, 76, 80, 68, 64], bisectionIterations: 18 }
+});
+
 /** Form F ("Form chuẩn (F)" of the reference page): its own timeline, seconds from the Space press */
 export const FORM_F = freeze({
     gatherEnd: 0.35,           // ball from the dribble to the lower torso

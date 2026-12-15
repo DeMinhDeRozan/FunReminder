@@ -67,9 +67,112 @@ const sideOf = name => (/Left/.test(name) ? 'Left' : /Right/.test(name) ? 'Right
 const isHoopPart = name => /^(Backboard|Hoop)_(Left|Right)|^Hoop_Support_(Left|Right)/.test(name);
 
 /**
+ * Phase 20A: tune court.glb PBR materials for lighting, IBL, time of day and wet weather (visual only).
+ * Fixes Galvanized_steel's full-white emissive from the source export and balances metallic/roughness for night/dusk/day.
+ */
+export function applyCourtEnv(group, o = {}) {
+    if (!group) return;
+    const wet = !!o.wet;
+    const day = o.timeOfDay === 'day';
+    const dusk = o.timeOfDay === 'dusk';
+    const envI = Number.isFinite(o.envIntensity) ? o.envIntensity : 0.85;
+    const high = !!o.high;
+    const seen = new Set();
+    group.traverse(n => {
+        if (!n.isMesh) return;
+        const ms = Array.isArray(n.material) ? n.material : [n.material];
+        for (const m of ms) {
+            if (!m || seen.has(m)) continue;
+            seen.add(m);
+            const name = m.name || '';
+            if (name === 'Galvanized_steel') {
+                // Source GLB had emissiveFactor [1,1,1] which made all 26 chain-link fences glow white at night.
+                if (m.emissive) m.emissive.setHex(0x000000);
+                m.emissiveIntensity = 0;
+                if (m.color) m.color.setHex(day ? 0xC6CFD8 : 0xA8B5C2);
+                m.metalness = 0.72;
+                m.roughness = wet ? 0.28 : 0.44;
+                m.envMapIntensity = envI * 1.1;
+            } else if (name === 'Material.001') {
+                // Main court surface: richer colour contrast, floodlight specular response, glossy when wet.
+                if (m.color) m.color.setHex(wet ? 0xB8C6D6 : (day ? 0xE6ECF2 : 0xD4DFEA));
+                m.metalness = wet ? 0.08 : 0.04;
+                m.roughness = wet ? 0.22 : 0.62;
+                if (m.normalScale) m.normalScale.set(high ? 1.15 : 0.65, high ? 1.15 : 0.65);
+                m.envMapIntensity = wet ? Math.max(envI * 1.75, 1.1) : envI * 0.8;
+            } else if (name === 'Concrete__Outdoor') {
+                if (m.color) m.color.setHex(wet ? 0x9CA4AC : (day ? 0xD4D8DC : 0xC2C8CE));
+                m.metalness = 0.0;
+                m.roughness = wet ? 0.36 : 0.84;
+                m.envMapIntensity = wet ? Math.max(envI * 1.15, 0.7) : envI * 0.45;
+            } else if (/^Old_Metal/.test(name)) {
+                if (name === 'Old_Metal.003') {
+                    // Far backboard rim/frame accent
+                    m.metalness = 0.35;
+                    m.roughness = wet ? 0.32 : 0.52;
+                    m.envMapIntensity = envI * 0.9;
+                } else {
+                    // Fence posts, light poles, bench frames, far support: gunmetal steel catching IBL instead of pitch black.
+                    if (m.color) m.color.setHex(0x636E7A);
+                    m.metalness = 0.76;
+                    m.roughness = wet ? 0.28 : 0.42;
+                    m.envMapIntensity = envI * 1.25;
+                }
+            } else if (name === 'Light_Maple_Wood') {
+                if (m.color) m.color.setHex(wet ? 0xC9AC86 : 0xE6CCA8);
+                m.metalness = 0.02;
+                m.roughness = wet ? 0.24 : 0.54;
+                m.envMapIntensity = wet ? Math.max(envI * 1.35, 0.8) : envI * 0.6;
+            } else if (name === 'Material.004') {
+                // Floodlight lamp faces on LightPole_32
+                if (m.color) m.color.setHex(day ? 0xD8DCE0 : 0xFFF6E0);
+                if (m.emissive) m.emissive.setHex(day ? 0x22262A : (dusk ? 0xFFD99A : 0xFFE6B0));
+                m.emissiveIntensity = day ? 0.15 : (dusk ? 1.8 : 2.8);
+                m.roughness = 0.2;
+                m.metalness = 0.05;
+            } else if (name === 'Damaged_painted_metal') {
+                m.metalness = 0.45;
+                m.roughness = wet ? 0.22 : 0.32;
+                m.envMapIntensity = envI * 1.1;
+            } else if (name === 'Red_plastic') {
+                m.metalness = 0.0;
+                m.roughness = wet ? 0.2 : 0.38;
+                m.envMapIntensity = envI * 0.95;
+            } else {
+                m.envMapIntensity = envI * 0.65;
+            }
+            m.needsUpdate = true;
+        }
+    });
+}
+
+/** Find the 4 world-space floodlight lamp centres from LightPole_32's emissive lamp mesh (Material.004). */
+function findFloodlights(group) {
+    const out = [];
+    group.traverse(n => {
+        if (!n.isMesh) return;
+        const ms = Array.isArray(n.material) ? n.material : [n.material];
+        if (!ms.some(m => m && m.name === 'Material.004')) return;
+        const pos = n.geometry && n.geometry.attributes && n.geometry.attributes.position;
+        if (!pos) return;
+        const bb = new THREE.Box3().setFromObject(n);
+        const mid = bb.getCenter(new THREE.Vector3());
+        const buckets = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, z: 0, n: 0 }));
+        const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(n.matrixWorld);
+            const bi = (v.x >= mid.x ? 1 : 0) + (v.z >= mid.z ? 2 : 0);
+            buckets[bi].x += v.x; buckets[bi].y += v.y; buckets[bi].z += v.z; buckets[bi].n++;
+        }
+        for (const b of buckets) if (b.n > 0) out.push({ x: b.x / b.n, y: b.y / b.n, z: b.z / b.n });
+    });
+    return out;
+}
+
+/**
  * A placed copy of the model for one scene (shares the parsed geometry, materials and textures).
  * @param {Object} gltf  the parsed model (loadCourtModel)
- * @param {{ shadows?: boolean, anisotropy?: number }} [o]
+ * @param {{ shadows?: boolean, anisotropy?: number, envIntensity?: number, wet?: boolean, timeOfDay?: string, high?: boolean }} [o]
  * @returns {{ group: THREE.Group, info: Object }}
  */
 export function placeCourtModel(gltf, o = {}) {
@@ -115,14 +218,19 @@ export function placeCourtModel(gltf, o = {}) {
         if (!n.isMesh) return;
         meshes++;
         const g = n.geometry; triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
-        n.castShadow = false; n.receiveShadow = !!o.shadows && /Court_Floor|Object_4/.test(n.parent ? n.parent.name : '');
+        const pName = n.parent ? n.parent.name : '';
+        const isFloor = /Court_Floor|Object_4|Object_5/.test(pName) || /Object_4|Object_5/.test(n.name);
+        n.castShadow = !!o.shadows && !isFloor && /Bench|LightPole|Dustbin/.test(pName);
+        n.receiveShadow = !!o.shadows && isFloor;
         const ms = Array.isArray(n.material) ? n.material : [n.material];
         for (const m of ms) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) {
             if (m[k] && o.anisotropy) m[k].anisotropy = o.anisotropy;
         }
     });
     group.updateMatrixWorld(true);
-    return { group, info: { scale: s, farScale, hidden, meshes, triangles: Math.round(triangles), rimModel: rimModel ? { x: rimModel.x, y: rimModel.y, z: rimModel.z } : null } };
+    applyCourtEnv(group, o);
+    const lights = findFloodlights(group);
+    return { group, info: { scale: s, farScale, hidden, meshes, triangles: Math.round(triangles), rimModel: rimModel ? { x: rimModel.x, y: rimModel.y, z: rimModel.z } : null, lights } };
 }
 function isAncestor(a, n) { for (let p = n.parent; p; p = p.parent) if (p === a) return true; return false; }
 /** the rim: the flattest mesh of the far Hoop_* node (the other one is the net) */

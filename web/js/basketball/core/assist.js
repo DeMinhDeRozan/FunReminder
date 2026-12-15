@@ -94,12 +94,12 @@ export function trajectoryError(release, velocity, params, spin) {
 }
 
 /** make speed at a given elevation angle (bisection on trajectoryError), or null if not bracketed */
-export function solveSpeed(release, angleDeg, range, params, spin) {
+export function solveSpeed(release, angleDeg, range, params, spin, iterations = SOLVER_CONFIG.bisectionIterations) {
     let lo = range.min, hi = range.max;
     const eLo = trajectoryError(release, launchVelocity(release, angleDeg, lo), params, spin);
     const eHi = trajectoryError(release, launchVelocity(release, angleDeg, hi), params, spin);
     if (!(eLo < 0 && eHi > 0)) return null;
-    for (let i = 0; i < SOLVER_CONFIG.bisectionIterations; i++) {
+    for (let i = 0; i < iterations; i++) {
         const mid = 0.5 * (lo + hi);
         if (trajectoryError(release, launchVelocity(release, angleDeg, mid), params, spin) < 0) lo = mid; else hi = mid;
     }
@@ -189,15 +189,18 @@ export const MOVING_SOLVER = deepFreeze({ iterations: 8, tolerance: 1e-4 });
  * Every candidate is then REPLAYED against the moving court (simulateShot with the same track); only replayed
  * makes are returned. @returns {null | { angleDeg, speed, velocity, arrival, offset, result }}
  */
-export function solveMovingShot(release, pos, track, params, spin) {
+export function solveMovingShot(release, pos, track, params, spin, search = SOLVER_CONFIG) {
+    // A close finish can be nearer the hoop than its travel amplitude. Start
+    // that search at the live hoop so the first iteration aims the right way.
+    const seed = search.startAtHoop ? track.offsetAt(0, { x: 0, z: 0 }) : { x: 0, z: 0 };
     const off = { x: 0, z: 0 };
-    for (const ang of SOLVER_CONFIG.preferredAnglesDeg) {
+    for (const ang of search.preferredAnglesDeg) {
         if (ang < pos.angleRangeDeg.min || ang > pos.angleRangeDeg.max) continue;
-        off.x = 0; off.z = 0;
+        off.x = seed.x; off.z = seed.z;
         let v = null, T = NaN, speed = null;
         for (let k = 0; k < MOVING_SOLVER.iterations; k++) {
             const rel = { x: release.x - off.x, y: release.y, z: release.z - off.z };
-            speed = solveSpeed(rel, ang, pos.speedRange, params, spin);
+            speed = solveSpeed(rel, ang, pos.speedRange, params, spin, search.bisectionIterations);
             if (speed === null) { v = null; break; }
             v = launchVelocity(rel, ang, speed);
             T = rimPlaneTime(release, v, params, spin);

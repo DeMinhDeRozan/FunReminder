@@ -4,6 +4,8 @@
  * Owns one ball, the fixed-step stepper and a scorer. The host feeds real frame time to frame(); everything
  * else runs on SIMULATION time (state.t, which restarts at 0 on every release), so results do not depend on
  * the frame rate. Events (synchronous, payloads frozen):
+ *   Immersive drives optionally carry finish ('layup' or 'dunk') on release and result.
+ *   The scorer still decides kind (including bank) and the takeoff category still decides points.
  *   'shot:release' { releaseId, positionId, v0, w0, assistUsed, t }
  *   'ball:contact' { releaseId, surface, kind, speed, t, point, normal }   (point/normal: frozen, Phase 07 diagnostics)
  *   'shot:result'  { releaseId, made, kind, reason, points, positionId, distance, rimContacts, boardContacts, netTouched,
@@ -79,7 +81,7 @@ export function createShotLifecycle(opts = {}) {
     function publish(sh, r) {
         const m = sh.meta;                       // captured and validated by release(); publish() cannot throw on it
         const payload = Object.freeze({ releaseId: sh.id, made: r.made, kind: r.kind, reason: r.reason,
-            points: r.made ? m.points : 0,
+            ...(m.finish && { finish: m.finish }), points: r.made ? m.points : 0,
             positionId: m.positionId, distance: m.distance, rimContacts: r.rimContacts,
             boardContacts: r.boardContacts, netTouched: r.netTouched,
             perfectSwish: r.made === true && r.rimContacts === 0 && r.boardContacts === 0, t: r.t });
@@ -147,7 +149,8 @@ export function createShotLifecycle(opts = {}) {
         }
         // scoring metadata is captured NOW, before anything is superseded, so publish() never reads the caller's object again
         const meta = Object.freeze(pos
-            ? { points: CATEGORIES[pos.category].points, positionId: pos.id ?? null,
+            ? { finish: o.finish === 'dunk' || o.finish === 'layup' ? o.finish : undefined,
+                points: CATEGORIES[pos.category].points, positionId: pos.id ?? null,
                 distance: Number.isFinite(pos.distance) ? pos.distance : NaN }
             : { points: 0, positionId: null, distance: NaN });
         const point = o.point || (pos && pos.release);
@@ -168,7 +171,7 @@ export function createShotLifecycle(opts = {}) {
         }
         nextId = next.id; shot = next;
         if (track) track.pose(lc.world, 0);
-        emit('shot:release', { releaseId: next.id, positionId: meta.positionId, v0, w0, assistUsed: o.assistUsed === true, t: 0 });
+        emit('shot:release', { ...(meta.finish && { finish: meta.finish }), releaseId: next.id, positionId: meta.positionId, v0, w0, assistUsed: o.assistUsed === true, t: 0 });
         return next.id;
     }
     /** Feed real elapsed time (s). Returns advance()'s { steps, alpha, dropped }. */

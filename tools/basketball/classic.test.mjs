@@ -181,8 +181,9 @@ test('Phase 07 import rules: the 3D court loads only the pinned local three.js, 
     // Phase 19: + playerMotion / shotTiming / shotTuning / shotZone / shotError (pure: locomotion, timing, tuning,
     // zones, launch error), playerRig (the procedural player on the same rig: Three.js only), shotMeter and
     // touchControls (DOM only); no network, no send path
-    assert.deepEqual(files.sort(), ['court3d.js', 'courtModel.js', 'freeView.js', 'netSim.js', 'playerMotion.js', 'playerRig.js', 'prankFx.js', 'rooPeek.js', 'screen3d.js',
-        'shooter3d.js', 'shooterMotion.js', 'shotError.js', 'shotMeter.js', 'shotTiming.js', 'shotTuning.js', 'shotZone.js', 'touchControls.js', 'view3d.js']);
+    // Phase 19.5: scene, camera math and shot flow split from the lazy court shell.
+    assert.deepEqual(files.sort(), ['camera3d.js', 'court3d.js', 'courtModel.js', 'freeView.js', 'netSim.js', 'playerMotion.js', 'playerRig.js', 'prankFx.js', 'rooPeek.js', 'scene3d.js', 'screen3d.js',
+        'shooter3d.js', 'shooterMotion.js', 'shotError.js', 'shotFlow3d.js', 'shotMeter.js', 'shotTiming.js', 'shotTuning.js', 'shotZone.js', 'touchControls.js', 'view3d.js']);
     for (const f of ['playerMotion.js', 'shotTiming.js', 'shotTuning.js', 'shotZone.js', 'shotError.js']) {
         const t = src('immersive', f);
         assert.ok(!/\bdocument\b|\bwindow\b|THREE|localStorage|requestAnimationFrame|Date\.now|performance\.now|Math\.random|\bfetch\s*\(|\bimport\s*\(/.test(t), f + ' is not pure');
@@ -219,12 +220,32 @@ test('Phase 07 import rules: the 3D court loads only the pinned local three.js, 
     const pv = src('immersive', 'view3d.js');                       // the camera maths is pure
     assert.ok(!/\bdocument\b|\bwindow\b|THREE|localStorage|requestAnimationFrame|Date\.now|performance\.now|Math\.random|\bimport\s*\(/.test(pv), 'view3d.js is not pure');
     assert.deepEqual(imports('immersive', 'view3d.js'), ['../core/courtSpec.js']);
-    const s = src('immersive', 'court3d.js');
-    assert.ok(!/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|\bimport\s*\(/.test(s), 'network or dynamic import');
-    assert.ok(!/talkToBot|SEND_URL|handleSend|reminderSubmit|\bsend\b/.test(s.replace(/hooks\.\w+/g, '')), 'touches the send path');
-    const im = imports('immersive', 'court3d.js');
-    assert.ok(im.includes('../../vendor/three/0.187.0/three.module.js'), 'pinned local three.js');
-    for (const i of im) assert.match(i, /^(\.\.\/\.\.\/vendor\/three\/0\.187\.0\/three\.module\.js|\.\.\/(core|classic)\/[A-Za-z0-9]+\.js|\.\/(view3d|netSim|screen3d|courtModel|freeView|shooter3d|shooterMotion|prankFx|rooPeek|playerRig|playerMotion|shotTiming|shotZone|shotError|shotTuning|shotMeter|touchControls)\.js)$/);
+    const pinned = '../../vendor/three/0.187.0/three.module.js';
+    const local = {
+        'court3d.js': ['camera3d', 'scene3d', 'shotFlow3d', 'netSim', 'screen3d', 'courtModel', 'shooter3d',
+                       'prankFx', 'rooPeek', 'playerRig', 'playerMotion', 'shotTiming', 'shotTuning', 'shotMeter', 'touchControls'],
+        'scene3d.js': ['netSim', 'courtModel'],
+        'shotFlow3d.js': ['playerMotion', 'shooterMotion', 'shotTiming', 'shotZone', 'shotError', 'shotTuning'],
+        'camera3d.js': ['freeView', 'playerMotion']
+    };
+    for (const [f, modules] of Object.entries(local)) {
+        const s = src('immersive', f);
+        assert.ok(!/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|\bimport\s*\(/.test(s), f + ': network or dynamic import');
+        assert.ok(!/talkToBot|SEND_URL|handleSend|reminderSubmit|\bsend\b/.test(s.replace(/hooks\.\w+/g, '')), f + ': touches the send path');
+        const im = imports('immersive', f);
+        const usesThree = f === 'court3d.js' || f === 'scene3d.js';
+        assert.equal(im.includes(pinned), usesThree, f + ': pinned local three.js');
+        const siblings = im.filter(i => i.startsWith('./')).sort();
+        assert.deepEqual(siblings, modules.map(m => './' + m + '.js').sort(), f + ': local imports');
+        for (const i of im) {
+            if (i === pinned || siblings.includes(i)) continue;
+            assert.match(i, /^\.\.\/(core|classic)\/[A-Za-z0-9]+\.js$/, f + ' imports ' + i);
+        }
+        if (f === 'camera3d.js') {
+            assert.deepEqual(im.filter(i => i.startsWith('../')), ['../core/courtSpec.js']);
+            assert.ok(!/\bdocument\b|\bwindow\b|THREE|localStorage|requestAnimationFrame|Date\.now|performance\.now|Math\.random/.test(s), 'camera3d.js is not pure');
+        }
+    }
     // Phase 12: the screen has no imports, no network and no send path
     const sc = src('immersive', 'screen3d.js');
     assert.deepEqual(imports('immersive', 'screen3d.js'), []);

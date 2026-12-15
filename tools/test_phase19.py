@@ -97,8 +97,16 @@ def s_movement(ctx):
     ck('real W key moves the player while the game view is active', h['x'] < 5.85 and 'w' in h['keys'], h)
     page.wait_for_timeout(500)
     ck('arrows / W never scroll the page', page.evaluate('window.scrollY') == y0)
-    page.focus('#userInput'); page.keyboard.press('KeyW'); page.keyboard.press('KeyA')
-    ck('typing in the chat box: the keys stay text, the player does not move', page.input_value('#userInput').endswith('wa') and info(page)['speed'] < 0.05)
+    # Let the previous real W press coast to a stop before testing chat input.
+    page.wait_for_function("() => window.__hoop.court3d.playerInfo().speed === 0", timeout=5000)
+    page.focus('#userInput')
+    held_keys = []
+    for key in ('KeyW', 'KeyA'):
+        page.keyboard.down(key)
+        held_keys.extend(info(page)['keys'])
+        page.keyboard.up(key)
+    ck('typing in the chat box: the keys stay text, the player does not move',
+       page.input_value('#userInput').endswith('wa') and info(page)['speed'] < 0.05 and not held_keys, held_keys)
     page.fill('#userInput', '')
     ck('no unexpected console errors (P19-1)', not V.errors(page), V.errors(page)[:3])
     page.close()
@@ -112,9 +120,14 @@ def s_dribble(ctx):
     ys, hands, minY, maxY, gap = [], set(), 9, 0, 0
     page.evaluate(c + ".setMoveKeys(['w'])")
     for k in range(240):
-        adv(page, 1 / 60)
-        si = page.evaluate(c + '.shooterInfo()')
-        y = si['ball']['y']; ys.append(y); minY = min(minY, y); maxY = max(maxY, y)
+        # At 60 Hz the turn at floor contact can fall between samples. Subdivide
+        # only near the floor, keeping the same four seconds and height limits.
+        steps = 4 if ys and ys[-1] < 0.30 else 1
+        for _ in range(steps):
+            adv(page, 1 / (60 * steps))
+            si = page.evaluate(c + '.shooterInfo()')
+            minY = min(minY, si['ball']['y'])
+        y = si['ball']['y']; ys.append(y); maxY = max(maxY, y)
         hands.add(si['dribble']['side'])
         hr, hl, b = si['handR'], si['handL'], si['ball']
         dh = min(math.dist([hr['x'], hr['y'], hr['z']], [b['x'], b['y'], b['z']]), math.dist([hl['x'], hl['y'], hl['z']], [b['x'], b['y'], b['z']]))

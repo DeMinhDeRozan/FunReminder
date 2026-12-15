@@ -50,16 +50,19 @@ export const QUALITY_NAMES = freeze({ auto: 'Auto', low: 'Low', high: 'High' });
 export const DEFAULT_QUALITY = 'auto';
 /** what each concrete level changes: drawing only (never the simulation, results or the preview path itself) */
 export const QUALITY_LEVELS = freeze({
-    /* Phase 11 (graphics only, the gameplay simulation stays at 240 Hz on every level): drawn net lattice
-       (netCols × netRows, PBD fixed step netStep, at most netMaxSteps per frame, netIters solver passes),
-       shadows (shadow map size, 0 = blob shadow only), canvas textures (ball map size, pebble bump, floor). High
-       uses the reference page's config (1/480 s, 60 steps, 12 × 9 net, 2048 shadow map). */
+    /* Phase 11 + Phase 20A (graphics only, gameplay simulation stays at 240 Hz on every level): drawn net lattice,
+       shadows (shadow map size, 0 = soft blob shadow only), canvas textures, IBL / sky / floodlight / weather detail.
+       High keeps the reference net/shadow config (1/480 s, 60 steps, 12 × 9 net, 2048 shadow map). */
     low: freeze({ maxPixelRatio: 1, antialias: false, ballSegments: [16, 10], rimSegments: [6, 24], netSegments: [8, 2], previewEvery: 6, lineCircleSegments: 24,
                   netCols: 8, netRows: 6, netStep: 1 / 120, netMaxSteps: 6, netIters: 3, ropeRadialSegments: 3, knots: false,
-                  shadows: false, shadowMap: 0, ballTexture: freeze([256, 128]), ballBump: false, floorTexture: 256, boardTexture: 256 }),
+                  shadows: false, shadowMap: 0, ballTexture: freeze([256, 128]), ballBump: false, ballNormal: false, floorTexture: 256, boardTexture: 256,
+                  ibl: false, envIntensity: 0, anisotropy: 2, skySegments: freeze([16, 10]), skyStars: 0,
+                  floodGlow: true, floodBeams: false, ambientMotes: 0, rainDrops: 120, rimHooks: false, lineWidth: 0.05 }),
     high: freeze({ maxPixelRatio: 2, antialias: true, ballSegments: [48, 28], rimSegments: [10, 48], netSegments: [16, 4], previewEvery: 3, lineCircleSegments: 48,
                    netCols: 12, netRows: 9, netStep: 1 / 480, netMaxSteps: 60, netIters: 6, ropeRadialSegments: 6, knots: true,
-                   shadows: true, shadowMap: 2048, ballTexture: freeze([1024, 512]), ballBump: true, floorTexture: 1024, boardTexture: 1024 })
+                   shadows: true, shadowMap: 2048, ballTexture: freeze([1024, 512]), ballBump: true, ballNormal: true, floorTexture: 1024, boardTexture: 1024,
+                   ibl: true, envIntensity: 0.9, anisotropy: 8, skySegments: freeze([32, 20]), skyStars: 260,
+                   floodGlow: true, floodBeams: true, ambientMotes: 90, rainDrops: 420, rimHooks: true, lineWidth: 0.05 })
 });
 /** auto: start from the device, then step down once if frames are slow (median over a busy window) */
 export const AUTO_QUALITY = freeze({ slowFrameMs: 26, windowFrames: 90 });

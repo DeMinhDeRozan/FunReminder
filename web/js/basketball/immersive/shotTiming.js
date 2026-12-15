@@ -16,7 +16,8 @@
  *                  uncompensated body momentum, a fadeaway's lateral drift). The court turns it into a velocity with
  *                  the production solver from the real release point; the physics decides the result.
  */
-import { MOVE, FORM_F, FADE, METER, WINDOW_MS, MOVE_WINDOW, FADE_WINDOW, DIFFICULTY_WINDOW, ASSIST_WINDOW, MIN_WINDOW_MS,
+import { RIM, BALL, BACKBOARD, PHYSICS_DEFAULTS } from '../core/courtSpec.js';
+import { DRIVE, MOVE, FORM_F, FADE, METER, WINDOW_MS, MOVE_WINDOW, FADE_WINDOW, DIFFICULTY_WINDOW, ASSIST_WINDOW, MIN_WINDOW_MS,
          FEEDBACK, ERROR } from './shotTuning.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -88,7 +89,44 @@ export function fadeTimeline(speed, turnAmount) {
 }
 
 /**
- * @param {{ anim: 'formF'|'clip'|'fadeaway', style?: string, speed?: number, distance: number, category: string,
+ * Resolve a normal gather before takeoff. Test cheap approach limits before sampling
+ * the rig. The hoop prediction is frozen at the press, even if the player releases late.
+ * measure(plan, ctx) samples the same contact pose the rig will play, without starting it.
+ */
+export function planDrive(o, ctx, measure, track) {
+    if (o.anim !== 'formF' || o.category !== 'two' || !(ctx.speed >= DRIVE.layup.speed)) return null;
+    for (const anim of ['dunk', 'layup']) {
+        const rule = DRIVE[anim], dunk = anim === 'dunk';
+        if (ctx.speed < rule.speed) continue;
+        const takeoff = DRIVE.gather + DRIVE.extraPerM * Math.max(0, o.distance - DRIVE.extraAfter);
+        const oneHand = dunk && ctx.speed >= DRIVE.oneHandSpeed;
+        const jump = rule.jump + (oneHand ? DRIVE.oneHandRise : 0);
+        const air = 2 * Math.sqrt(2 * jump / PHYSICS_DEFAULTS.gravity);
+        const contact = takeoff + air * rule.contact, land = takeoff + air;
+        const off = track ? track.offsetAt(contact) : { x: 0, z: 0 };
+        const centre = Object.freeze({ x: RIM.centre.x + off.x, y: RIM.centre.y, z: RIM.centre.z + off.z });
+        const boardX = BACKBOARD.faceX + off.x, dx = ctx.x - centre.x, dz = ctx.z - centre.z;
+        const distance = Math.hypot(dx, dz);
+        const alignment = -(dx * Math.sin(ctx.heading) + dz * Math.cos(ctx.heading)) / distance;
+        if (!(distance >= rule.near && distance <= rule.far && dx > 0 && alignment >= rule.alignment)) continue;
+        const rim = Object.freeze({ ...RIM, centre });
+        const hand = dunk && !oneHand ? 'both' : dz > RIM.innerRadius ? 'L' : 'R';
+        const target = Object.freeze({ x: centre.x + dx / distance * rule.offset,
+            y: dunk ? RIM.topHeight + BALL.radius + DRIVE.above : DRIVE.layupHeight,
+            z: centre.z + dz / distance * rule.offset });
+        const drive = { hand, rim, boardX, target, jump, takeoff, contact, land, end: land + DRIVE.recovery };
+        const plan = planShot({ ...o, anim, drive, distance });
+        const m = measure(plan, ctx), c = m.contact;
+        if (!c.reached || !(c.reachMargin >= DRIVE.margin)) continue;
+        if (dunk && !(c.aboveRim > 0 && c.insideCylinder && c.movingDown)) continue;
+        if (![ctx, m.takeoffAt, m.contactAt, m.landAt].every(p => p.x >= boardX + DRIVE.boardClear)) continue;
+        return Object.freeze({ ...plan, drive: Object.freeze({ ...drive, takeoffAt: Object.freeze({ ...m.takeoffAt }) }) });
+    }
+    return null;
+}
+
+/**
+ * @param {{ anim: 'formF'|'clip'|'fadeaway'|'layup'|'dunk', drive?: object, style?: string, speed?: number, distance: number, category: string,
  *           clipRelease?: number, clipDuration?: number, turn?: {sign:number, amount:number}, difficultyId?: string,
  *           assist?: boolean }} o
  */
@@ -96,7 +134,9 @@ export function planShot(o) {
     const speed = Math.max(0, Number(o.speed) || 0);
     const style = o.anim === 'fadeaway' ? 'fadeaway' : 'normal';
     let tIdeal, tMin, end, fade = null;
-    if (o.anim === 'fadeaway') {
+    if (o.anim === 'layup' || o.anim === 'dunk') {
+        tMin = tIdeal = o.drive.contact; end = o.drive.end;
+    } else if (o.anim === 'fadeaway') {
         fade = fadeTimeline(speed, o.turn ? o.turn.amount : Math.PI);
         tIdeal = fade.release; end = fade.end;
         tMin = Math.max(fade.brake + 0.3, tIdeal * 0.55);
@@ -108,7 +148,7 @@ export function planShot(o) {
     }
     const win = windowMs({ distance: o.distance, style, speed, difficultyId: o.difficultyId, assist: o.assist });
     const tFill = tIdeal / METER.idealFrac;
-    return Object.freeze({ anim: o.anim, style, category: o.category, speed, gait: gaitOf(speed), distance: o.distance,
+    return Object.freeze({ ...(o.drive && { drive: Object.freeze(o.drive) }), anim: o.anim, style, category: o.category, speed, gait: gaitOf(speed), distance: o.distance,
                            tIdeal, tMin, tFill, end, windowMs: win, half: win / 2000, idealFrac: METER.idealFrac,
                            release: tIdeal, fade: fade && Object.freeze(fade), turn: o.turn ? Object.freeze({ ...o.turn }) : null });
 }

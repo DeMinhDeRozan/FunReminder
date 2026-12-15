@@ -30,28 +30,24 @@
 import * as THREE from '../../vendor/three/0.187.0/three.module.js';
 import { createShotLifecycle } from '../core/shotLifecycle.js';
 import { createWorld } from '../core/physics.js';
-import { createCourtColliders, NET_MODEL, SUPPORT_MODEL } from '../core/colliders.js';
-import { getPosition, DEFAULT_POSITION_ID, dynamicPosition } from '../core/positions.js';
-import { DEFAULT_DIFFICULTY, getDifficulty } from '../core/difficulty.js';
-import { BALL, BACKBOARD, COURT, LINES, RIM, RELEASE_HEIGHTS } from '../core/courtSpec.js';
+import { createCourtColliders, NET_MODEL } from '../core/colliders.js';
+import { BALL, BACKBOARD, COURT, RIM } from '../core/courtSpec.js';
 import { releaseSpin, solveMovingShot, rimPlaneTime } from '../core/assist.js';
-import { createMovingHoop, hoopTrack, bindHoopWorld, restoreHoopWorld, MOVING_HOOP } from '../core/movingHoop.js';
+import { hoopTrack, bindHoopWorld } from '../core/movingHoop.js';
 import { createSolver, createPreview, rimDistance } from '../classic/aim.js';
-import { shotPlane } from '../classic/view2d.js';
 import { PICKUP } from '../classic/court2d.js';
-import { QUALITY_IDS, QUALITY_LEVELS, DEFAULT_QUALITY, AUTO_QUALITY, autoQuality } from '../core/themes.js';
-import { createNetSim, createRimWobble } from './netSim.js';
+import { QUALITY_IDS, DEFAULT_QUALITY, AUTO_QUALITY, autoQuality } from '../core/themes.js';
+import { createRimWobble } from './netSim.js';
 import { createScreen3d } from './screen3d.js';
-import { createFreeView, FREE_VIEW } from './freeView.js';
-import { loadCourtModel, placeCourtModel, measureCourtModel, COURT_MODEL_URL, MODEL_SCALE } from './courtModel.js';
+import { loadCourtModel, measureCourtModel, COURT_MODEL_URL, MODEL_SCALE } from './courtModel.js';
 import { loadShooter, SHOOTER_URL, SHOOTER_CREDIT } from './shooter3d.js';
-import { clipForCategory } from './shooterMotion.js';
 import { createPlayerRig } from './playerRig.js';
-import { createLocomotion, inputVector, headingToRim, shotState } from './playerMotion.js';
-import { planShot, createShotClock, evaluateRelease, chooseTurn, meterFill, meterWindow, launchError } from './shotTiming.js';
-import { classifyShot } from './shotZone.js';
-import { shotVelocity } from './shotError.js';
-import { MOVE, FORM_F } from './shotTuning.js';
+import { inputVector, shotState } from './playerMotion.js';
+import { meterWindow, meterFill } from './shotTiming.js';
+import { MOVE } from './shotTuning.js';
+import { buildScene, addModel, addPlayer } from './scene3d.js';
+import { CAMERA3D, stepCamera, cameraKey } from './camera3d.js';
+import { createShotFlow } from './shotFlow3d.js';
 import { createShotMeter } from './shotMeter.js';
 import { createTouchControls } from './touchControls.js';
 import { createPrankFx } from './prankFx.js';
@@ -64,114 +60,14 @@ export const HINT3D = 'WASD move · Shift sprint · hold Space, let go in the gr
 export const HINT3D_FS = 'WASD move · Shift sprint · Space: hold, let go in the green · G fadeaway · Esc cancels · Arrows move the camera · Right-drag looks · Wheel zooms · Shift+wheel height · Q/E down/up · R resets';
 /** Phase 19: touch screens */
 export const HINT3D_TOUCH = 'Stick moves (push all the way to sprint) · hold SHOOT, let go in the green';
-const SCENE3D = Object.freeze({ bg: 0x040507, fogNear: 24, fogFar: 75, exposure: 1.05 });
 
 export const THREE_VERSION = THREE.REVISION;
 /** kept for old callers (Phase 07-18 pull aiming); Phase 19 shots have no pull */
 export const AIM3D = Object.freeze({ yawMaxDeg: 12, wheelStepDeg: 1, keyStepDeg: 1 });
-/** Phase 19: the follow camera, behind the player on the line away from the basket */
-export const CAMERA3D = Object.freeze({ back: 3.6, height: 2.3, side: 0.55, look: 7, lookY: 1.45, fov: 56 });
+export { CAMERA3D };
 const median = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const DEG = Math.PI / 180;
-
-/* ---------- Phase 11: canvas textures after the reference page (painted once per size, reused by rebuilds) ----------
-   Ball: pebbled leather with the 8-panel seams computed per pixel on the equirectangular map (+ a bump map on High).
-   Floor: neutral wood planks / asphalt grain, tinted by the theme's floor colour. Board: acrylic face with a dark
-   metal frame band inside the collider box. Net: braided rope. No image file, no network. */
-const painted = new Map();
-const paintOnce = (key, make) => { if (!painted.has(key)) painted.set(key, make()); return painted.get(key); };
-const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-function seeded(seed) { let x = seed >>> 0; return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; }; }
-function paintBall(W, H, withBump) {
-    return paintOnce('ball' + W + 'x' + H + (withBump ? 'b' : ''), () => {
-        const rnd = seeded(7), r = (a, b) => a + rnd() * (b - a);
-        const cb = mkCanvas(W, H), gb = cb.getContext('2d');
-        gb.fillStyle = '#7a7a7a'; gb.fillRect(0, 0, W, H);
-        const k = W / 1024, pebbles = Math.round(85000 * (W * H) / (1024 * 512));
-        for (let i = 0; i < pebbles; i++) {                                     // pebbles, stretched toward the poles
-            const x = rnd() * W, y = rnd() * H, lat = (0.5 - y / H) * Math.PI, sx = Math.min(1 / Math.max(0.12, Math.cos(lat)), 8), rr = r(0.7, 1.4) * Math.max(k, 0.5);
-            gb.fillStyle = 'rgba(255,255,255,' + r(0.22, 0.5).toFixed(2) + ')';
-            gb.beginPath(); gb.ellipse(x, y, rr * sx, rr, 0, 0, Math.PI * 2); gb.fill();
-        }
-        const bimg = gb.getImageData(0, 0, W, H), bd = bimg.data;
-        const cm = mkCanvas(W, H), gm = cm.getContext('2d'), cimg = gm.createImageData(W, H), cd = cimg.data;
-        const SEAM = 0.021 * Math.max(1, 512 / H);                               // seams stay readable on small maps
-        for (let y = 0; y < H; y++) {
-            const th = Math.PI * (y + 0.5) / H, st = Math.sin(th), ct = Math.cos(th);
-            for (let x = 0; x < W; x++) {
-                const ph = 2 * Math.PI * (x + 0.5) / W, dx = -Math.cos(ph) * st, dy = ct, dz = Math.sin(ph) * st;
-                const dA = Math.abs(Math.asin(clamp(dx, -1, 1))), dB = Math.abs(Math.asin(clamp(dy, -1, 1)));
-                const ang = Math.acos(Math.min(1, Math.abs(dx))), psi = Math.atan2(dz, dy);
-                const dC = Math.abs(ang - (0.86 + 0.3 * Math.cos(2 * psi))) * 0.9;
-                const sd = Math.min(dA, dB, dC);
-                const seam = 1 - Math.min(1, Math.max(0, (sd - SEAM * 0.55) / (SEAM * 0.6)));
-                const edge = Math.max(0, 1 - sd / (SEAM * 2.6));
-                const i = (y * W + x) * 4, peb = bd[i] / 255, n = 0.9 + 0.1 * rnd();
-                let cr = 190 * (0.78 + 0.32 * peb) * n, cg = 82 * (0.78 + 0.32 * peb) * n, cbl = 34 * (0.8 + 0.3 * peb) * n;
-                cr *= 1 - 0.18 * edge; cg *= 1 - 0.18 * edge; cbl *= 1 - 0.18 * edge;
-                cd[i] = cr + (24 - cr) * seam; cd[i + 1] = cg + (19 - cg) * seam; cd[i + 2] = cbl + (16 - cbl) * seam; cd[i + 3] = 255;
-                const bv = bd[i] * (1 - 0.45 * edge) * (1 - 0.85 * seam);
-                bd[i] = bd[i + 1] = bd[i + 2] = bv;
-            }
-        }
-        gm.putImageData(cimg, 0, 0);
-        if (withBump) gb.putImageData(bimg, 0, 0);
-        return { map: cm, bump: withBump ? cb : null };
-    });
-}
-function paintWood(S) {
-    return paintOnce('wood' + S, () => {
-        const rnd = seeded(11), r = (a, b) => a + rnd() * (b - a), c = mkCanvas(S, S), g = c.getContext('2d'), plank = S / 16;
-        for (let px = 0; px < S; px += plank) {
-            let y = -rnd() * S;
-            while (y < S) {
-                const L = r(0.25, 0.6) * S, li = r(80, 94);
-                g.fillStyle = 'hsl(30,8%,' + li + '%)'; g.fillRect(px, y, plank, L);
-                for (let k = 0; k < 18; k++) {
-                    g.strokeStyle = 'hsla(28,10%,' + (li - r(10, 22)) + '%,' + r(0.08, 0.25).toFixed(2) + ')'; g.lineWidth = r(0.5, 1.6) * S / 1024;
-                    const gx = px + r(2, plank - 2), amp = r(0.5, 3) * S / 1024, fr = r(0.004, 0.02) * 1024 / S, phs = r(0, 6);
-                    g.beginPath(); for (let yy = y; yy < y + L; yy += 6) g.lineTo(gx + Math.sin(yy * fr + phs) * amp, yy); g.stroke();
-                }
-                g.fillStyle = 'rgba(40,30,20,.45)'; g.fillRect(px, y + L - 1, plank, 2);
-                y += L;
-            }
-            g.fillStyle = 'rgba(30,22,14,.5)'; g.fillRect(px, 0, Math.max(1, S / 700), S);
-        }
-        return c;
-    });
-}
-function paintAsphalt(S) {
-    return paintOnce('asphalt' + S, () => {
-        const rnd = seeded(13), c = mkCanvas(S, S), g = c.getContext('2d');
-        g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, S, S);
-        for (let i = 0; i < S * S / 6; i++) { const v = 150 + Math.floor(rnd() * 105); g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; g.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 1.5, 1 + rnd() * 1.5); }
-        return c;
-    });
-}
-function paintBoard(S) {
-    return paintOnce('board' + S, () => {
-        const W = S, Hh = Math.round(S * BACKBOARD.height / BACKBOARD.width), c = mkCanvas(W, Hh), g = c.getContext('2d');
-        const grd = g.createLinearGradient(0, 0, 0, Hh); grd.addColorStop(0, '#ffffff'); grd.addColorStop(1, '#e9edf0');
-        g.fillStyle = grd; g.fillRect(0, 0, W, Hh);
-        const px = W / BACKBOARD.width, band = 0.035 * px;                       // 3.5 cm metal frame, inside the board
-        g.strokeStyle = '#24272b'; g.lineWidth = band * 2; g.strokeRect(0, 0, W, Hh);
-        g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = Math.max(1, 0.006 * px); g.strokeRect(band * 1.1, band * 1.1, W - band * 2.2, Hh - band * 2.2);
-        return c;
-    });
-}
-function paintRope() {
-    return paintOnce('rope', () => {
-        const W = 32, Hh = 128, c = mkCanvas(W, Hh), g = c.getContext('2d');
-        g.fillStyle = '#c8c8c4'; g.fillRect(0, 0, W, Hh);
-        for (let k = -Hh; k < Hh * 2; k += 10) {
-            const grd = g.createLinearGradient(0, k, W, k + 18);
-            grd.addColorStop(0, 'rgba(255,255,255,.95)'); grd.addColorStop(0.5, 'rgba(240,240,236,.7)'); grd.addColorStop(1, 'rgba(120,120,116,.6)');
-            g.strokeStyle = grd; g.lineWidth = 6; g.beginPath(); g.moveTo(0, k); g.lineTo(W, k + 18); g.stroke();
-        }
-        return c;
-    });
-}
 
 /** WebGL2 available? (a throwaway canvas; the context is released at once) */
 export function hasWebGL2() {
@@ -199,22 +95,14 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     const preview = createPreview(world, releaseSpin);
     const net3d = world.colliders.find(c => c.id === 'net');
 
-    /* pos: the SELECTED spot (where the player is put by a spot change, a new mode, a mount). shotPos: where the
-       current / last shot really came from (Phase 19: a position made at the takeoff, core/positions.js
-       dynamicPosition, whose id is the registered spot of its zone for the stats). release: its hand point. */
-    let pos = getPosition(DEFAULT_POSITION_ID), difficultyId = DEFAULT_DIFFICULTY, aimCorrection = false;
-    let shotPos = pos, release = pos.release;
     let W = 0, H = 0;
-    let state = 'idle';
-    let currentRelease = 0, resultSeen = 0, autoShot = false, missT = -1, alpha = 0;
-    let ret = null, lastFloorSpot = null, pulse = -1, pop = -1;
+    let resultSeen = 0, pulse = -1, pop = -1, banner = null, fatal = false;
     /* Phase 11: drawn rim wobble (court-level: survives quality rebuilds) and how long the net / rim keep simulating
        after the last disturbance (a ball near the basket, a rim hit). Graphics only. */
     const wobble = createRimWobble();
     let fxAwake = 0, fxSince = 0;
     const FX = Object.freeze({ awake: 1.2, cap: 6, calmSpeed: 0.03, near: 0.9 });
     let raf = 0, lastT = 0, mounted = false, ac = null, ro = null, listeners = 0, inFrame = false, frameCount = 0;
-    let moving = null, hoopTime = 0, hoopAcc = 0, flightTrack = null, banner = null, fatal = false;
     /* Phase 12: the 3D screen (persistent across quality rebuilds and fullscreen; mounted / unmounted with the court) */
     const screen = createScreen3d(stage, {
         onBack: () => { try { hooks.backToClassic && hooks.backToClassic(); } catch (e) {} },
@@ -227,17 +115,13 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     });
 
     /* ---------- Phase 19: the player (free movement, the real rig) ---------- */
-    const loco = createLocomotion({ x: pos.spot.x, z: pos.spot.z });
-    let spotDirty = true;                          // the next reset() puts the player on the selected spot
     const moveKeys = new Set();                    // w a s d (+ shift) while the game view is active
     const camKeys = new Set();                     // arrows, q, e (fullscreen camera)
-    let attempt = null, attemptSeq = 0;            // the shot in progress (press -> release -> follow-through)
-    let lastFollow = { x: loco.x, z: loco.z };
-    /* The camera: always a free-view camera (immersive/freeView.js). 'follow' carries it with the player (the
+    /* The camera: always a free-view camera (immersive/camera3d.js). 'follow' carries it with the player (the
        reference page's orbit-follow); in fullscreen on a desktop the free-camera controls work (right-drag looks,
        wheel zooms, Shift+wheel height, Q/E, arrows); the arrows leave the player behind ('free') until R. Touch
        screens keep Free View as a mode of its own (one / two-finger gestures, the camera keeps following). */
-    let fv = null, camGesture = null, camMode = 'follow';
+    let fv = null, detachedMode = 'follow';
     const camPtrs = new Map();
     let fsCam = false, fvBy = null, freeTouch = false;
     const touchy = () => { try { return !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints > 0 && !(window.matchMedia && matchMedia('(pointer: fine)').matches)); } catch (e) { return false; } };
@@ -247,11 +131,10 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     }
     function onFullscreenCamera(on) {
         fsCam = !!on && !touchy();
-        camKeys.clear(); moveKeys.clear(); if (fv) fv.halt();
+        camKeys.clear(); moveKeys.clear(); if (fv) fv = stepCamera(fv, loco, { type: 'fullscreen', on });
         fvBy = fsCam ? 'fs' : freeTouch ? 'user' : null;
         if (!on) {
-            if (camMode === 'free') camReset();
-            if (attempt && !attempt.fired && !attempt.prank) cancelShot('fullscreen');
+            if (flow.attempt && !flow.attempt.fired && !flow.attempt.prank) cancelShot('fullscreen');
         }
         paintCameraMode(); paintHint();
     }
@@ -266,7 +149,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     const touch = createTouchControls(screen.root, {
         onShootDown: t => pressShot(t, { from: 'touch' }),
         onShootUp: t => releaseShot(t),
-        onShootCancel: () => { if (attempt && !attempt.ev && !attempt.fired) cancelShot('touch'); }
+        onShootCancel: () => { if (flow.attempt && !flow.attempt.ev && !flow.attempt.fired) cancelShot('touch'); }
     });
     /* Phase 12: the court model, once per mount (never per quality change, fullscreen or resize) */
     let gltf = null, modelState = 'idle', modelError = null, modelAc = null, modelBytes = 0, modelMs = 0;
@@ -294,7 +177,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         } catch (e) { return 'high'; }
     }
 
-    const setState = s => { if (s !== state) { state = s; try { hooks.stateChange && hooks.stateChange(s); } catch (e) {} paintHint(); } };
     /* Phase 13: where a throw stops (input, release, result, storage), for ?hoopdebug=1 and the tests */
     const DEBUG = (() => { try { return /[?&]hoopdebug=1\b/.test(location.search); } catch (e) { return false; } })();
     const inputLog = [];
@@ -309,7 +191,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (debugEl.parentNode !== screen.hud) screen.hud.appendChild(debugEl);
         let extra = '';
         try { extra = hooks.debugInfo ? hooks.debugInfo() : ''; } catch (e) { extra = 'debugInfo failed'; }
-        debugEl.textContent = 'state ' + state + ' · canAim ' + (() => { try { return !!hooks.canAim(); } catch (e) { return '?'; } })() + ' · reduced ' + (() => { try { return !!hooks.reduced(); } catch (e) { return '?'; } })()
+        debugEl.textContent = 'state ' + flow.state + ' · canAim ' + (() => { try { return !!hooks.canAim(); } catch (e) { return '?'; } })() + ' · reduced ' + (() => { try { return !!hooks.reduced(); } catch (e) { return '?'; } })()
             + '\nHUD shots ' + session.shots + ' made ' + session.made + (extra ? '\n' + extra : '') + '\n' + inputLog.join('\n');
     }
     /* Phase 13: the hint says what the keys do right now */
@@ -319,39 +201,60 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         try {
             if (hooks.reduced()) t = 'Reduced motion: walk with WASD · Have a go shoots (Space shots are off)';
             else if (!hooks.canAim()) t = hooks.aimBlockedHint ? hooks.aimBlockedHint() : 'The ball is not live yet';
-            else if (state === 'drag') t = 'Let go of Space in the green · Esc cancels';
-            else if (state === 'windup' && attempt && !attempt.fired) t = 'Shooting… Esc cancels before the release';
+            else if (flow.state === 'drag') t = 'Let go of Space in the green · Esc cancels';
+            else if (flow.state === 'windup' && flow.attempt && !flow.attempt.fired) t = 'Shooting… Esc cancels before the release';
             else if (fsCam) t = HINT3D_FS;
             else if (touch.shown) t = HINT3D_TOUCH;
         } catch (e) { t = null; }
         screen.setHint(t || HINT3D);
     }
-    const sfx = n => { try { hooks.sfx(n); } catch (e) {} };
+
+    const flow = createShotFlow({
+        world, lc, solveFrom, rigBall: new THREE.Vector3(), hooks, screen, trace, paintHint, startLoop, draw,
+        // The flow supplies the active plan and its clock. The shell maps both to the HUD.
+        meter: {
+            start(plan) { meter.start(meterWindow(plan)); },
+            set(plan, t) { meter.set(meterFill(plan, t)); },
+            result(ev) { meter.result(ev); },
+            hide() { meter.hide(); }
+        },
+        moveInput, isHeld, placePlayer, placeMarks, ballWorld, rollPrank, startPrank, abortPrank,
+        get player() { return player; },
+        get hasScene() { return !!three; },
+        get prank() { return prank; },
+        stepBanner(fx) { if (banner) { banner.t += fx; if (banner.t > 1.6) banner = null; } },
+        clearBanner() { banner = null; },
+        clearCelebration() { pulse = -1; banner = null; },
+        popBall() { pop = 0; }
+    });
+    const { loco, holds, holdPoint, hoopNow, solution, positionHere, makeFrom, setState,
+            pressShot, releaseShot, applyRelease, cancelShot, endAttempt, autoThrow, instantShot,
+            reset, setMovingHoop, setShotStyle, paintStyle, styleOffered, fadeawayNow } = flow;
 
     /* ---------- lifecycle events (same contract as Classic) ---------- */
     lc.on('ball:contact', e => {
-        if (e.releaseId !== currentRelease) return;
+        if (e.releaseId !== flow.currentRelease) return;
         if (lc.state && e.normal) {                                    // diagnostics: where, when, which way, how fast
             const s = lc.state, n = e.normal;
             contacts.push({ releaseId: e.releaseId, surface: e.surface, kind: e.kind, t: e.t, point: e.point, normal: n,
                             vnIn: -e.speed, vnOut: s.v.x * n.x + s.v.y * n.y + s.v.z * n.z,
-                            p: { x: s.p.x, y: s.p.y, z: s.p.z }, hoopTime: flightTrack ? flightTrack.t0 + e.t : hoopTime });
+                            p: { x: s.p.x, y: s.p.y, z: s.p.z }, hoopTime: flow.flightTrack ? flow.flightTrack.t0 + e.t : flow.hoopTime });
             if (contacts.length > 40) contacts.shift();
         }
         if (e.surface === 'floor' && lc.state) {
-            const spot = { x: lc.state.p.x, y: pos.releaseHeight, z: lc.state.p.z };
-            if (playable(spot)) lastFloorSpot = Object.freeze(spot);
+            const spot = { x: lc.state.p.x, y: flow.pos.releaseHeight, z: lc.state.p.z };
+            if (playable(spot)) flow.noteFloor(spot);
         }
         // Phase 11: a real rim impact (core contact point, normal, speed) kicks the drawn rim (moving basket offset removed)
         if (e.surface === 'rim' && e.kind === 'impact' && e.point && e.normal && !hooks.reduced()) {
-            const o = moving ? moving.offsetAt(flightTrack ? flightTrack.t0 + e.t : hoopTime, { x: 0, z: 0 }) : OFF;
+            const o = flow.moving ? flow.moving.offsetAt(flow.flightTrack ? flow.flightTrack.t0 + e.t : flow.hoopTime, { x: 0, z: 0 }) : OFF;
             wobble.kick({ x: e.point.x - o.x, y: e.point.y, z: e.point.z - o.z }, e.normal, e.speed);
             fxAwake = FX.awake; fxSince = 0;
         }
         // Phase 11: contact sounds come from audio/hoopAudio.js (one source for every impact, both renderers)
     });
     lc.on('shot:result', p => {
-        if (p.releaseId !== currentRelease || resultSeen === p.releaseId) { trace('result #' + p.releaseId + ' ignored (current #' + currentRelease + ')'); return; }
+        if (p.releaseId !== flow.currentRelease || resultSeen === p.releaseId) { trace('result #' + p.releaseId + ' ignored (current #' + flow.currentRelease + ')'); return; }
         resultSeen = p.releaseId;
         trace('result #' + p.releaseId + ' ' + (p.made ? 'made ' + p.kind : 'miss') + (p.reason ? ' (' + p.reason + ')' : ''));
         if (p.reason === 'superseded' || p.reason === 'cancelled') { try { hooks.onDropped && hooks.onDropped(p); } catch (e) {} return; }
@@ -361,80 +264,22 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             setState('scored');
             if (!hooks.reduced()) pulse = 0;                                   // the net reacts to the ball itself (netSim)
             if (p.perfectSwish) banner = { text: 'Perfect Swish', t: 0 };
-        } else missT = 0;
-        hooks.onResult(p, { auto: autoShot });
+        } else flow.onMiss();
+        hooks.onResult(p, { auto: flow.autoShot });
     });
 
-    /* ---------- aim: the make from a point (the shot's own position; the moving basket where it is then) ---------- */
-    const solution = () => solveFrom(release, shotPos);
     function playable(spot) {
         const b = COURT.bounds;
         return rimDistance(spot) >= PICKUP.minRimDistance && spot.x > BACKBOARD.max.x + 0.3 &&
                spot.x < b.maxX && spot.z > b.minZ && spot.z < b.maxZ;
     }
 
-    /* ---------- Moving Hoop (same clock rules as Classic) ---------- */
-    function hoopNow() {
-        if (flightTrack && lc.state && (state === 'fly' || state === 'scored'))
-            return flightTrack.t0 + Math.max(0, lc.state.t - lc.stepper.dt * (1 - alpha));
-        return hoopTime;
-    }
-    function endFlightClock() {
-        if (flightTrack && lc.state) hoopTime = flightTrack.t0 + lc.state.t;
-        flightTrack = null; hoopAcc = 0;
-        if (moving) moving.pose(world, hoopTime);
-    }
-    function makeHoop() {
-        const pl = shotPlane(pos.release);
-        moving = createMovingHoop({ axis: { x: pl.dx, z: pl.dz }, dt: world.params.fixedTimestep });
-        moving.pose(world, hoopTime);
-    }
-    function setMovingHoop(on) {
-        lc.resolveNow('cancelled'); currentRelease = -1; flightTrack = null;
-        if (on) { hoopTime = 0; hoopAcc = 0; makeHoop(); }
-        else { moving = null; hoopTime = 0; restoreHoopWorld(world); }
-        reset();
-    }
-    function makeFrom(point, p) {
-        p = p || shotPos;
-        if (moving) { const m = solveMovingShot(point, p, hoopTrack(moving, hoopTime), world.params, releaseSpin); if (m) return m.velocity; }
-        return solveFrom(point, p).velocity;
-    }
-    function autoVelocity() { return makeFrom(release, shotPos); }
-
-    /* ---------- Phase 19: the player's place, the ball in the hands ---------- */
-    const holdScratch = { x: 0, y: 0, z: 0 }, rigBall = new THREE.Vector3();
-    /** where the ball is held now: the rig's hands (dribble, shot), or a plain hold point when there is no rig */
-    function holdPoint() {
-        if (player) { const b = player.ballWorld(rigBall); holdScratch.x = b.x; holdScratch.y = b.y; holdScratch.z = b.z; return holdScratch; }
-        const h = loco.heading;
-        holdScratch.x = loco.x + Math.sin(h) * 0.32; holdScratch.y = 1.05; holdScratch.z = loco.z + Math.cos(h) * 0.32;
-        return holdScratch;
-    }
-    /** a standing release point at the player (instant shots, the fallback without a rig) */
-    function standingRelease(category) {
-        const d = headingToRim(loco), y = category === 'free_throw' ? RELEASE_HEIGHTS.setShot : category === 'two' || category === 'three' ? RELEASE_HEIGHTS.jumpShot : RELEASE_HEIGHTS.heave;
-        return { x: loco.x + Math.sin(d) * 0.3, y: Number.isFinite(y) ? y : 2.2, z: loco.z + Math.cos(d) * 0.3 };
-    }
-    /** the shot position where the player stands now (Have a go, Shoot for me from the reduced path, tests) */
-    function positionHere(style, point) {
-        // standing on the selected spot: exactly the registered position (its release point, its solved make)
-        if (!point && Math.hypot(loco.x - pos.spot.x, loco.z - pos.spot.z) < 0.01 && loco.speed < MOVE.idleBelow)
-            return { zone: { category: pos.category, zoneId: pos.id, distance: pos.distance }, position: pos, point: pos.release };
-        const z = classifyShot({ x: loco.x, z: loco.z }, { speed: loco.speed, style: style || 'normal' });
-        const p = point || standingRelease(z.category);
-        return { zone: z, position: dynamicPosition({ x: loco.x, z: loco.z }, z.category, p, z.zoneId), point: p };
-    }
-    function placePlayer(spot, smooth) {
+    function placePlayer(spot) {
         loco.place({ x: spot.x, z: spot.z });
-        const d = { x: loco.x - lastFollow.x, z: loco.z - lastFollow.z };
-        lastFollow = { x: loco.x, z: loco.z };
-        if (fv) { if (smooth && camMode === 'follow') fv.translate(d.x, 0, d.z); else camReset(); }
+        camReset();
         if (player) player.locomotion(0, { x: loco.x, z: loco.z, heading: loco.heading, speed: 0, hasBall: holds() });
     }
-    const holds = () => state === 'aim' && !hooks.ballInNet() && !ret;
 
-    /* ---------- shots ---------- */
     /* Phase 18: Roo's prank (the overinflated ball). The controller rolls once per eligible manual attempt (Free Play,
        Roo's pranks on; hooks.prankRoll); a prank replaces that attempt before anything is released: the ball inflates,
        bursts (immersive/prankFx.js), Roo peeks in with his line (immersive/rooPeek.js, hooks.prankAudio), then a fresh
@@ -491,184 +336,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         trace('prank dropped (' + why + ')');
     }
 
-    /* Phase 15 / 19: the shooting style 'normal' | 'fadeaway' (G or the Fadeaway button). The style is locked for a
-       whole attempt from the press until the ball is back in the hands; a change in between applies to the next. */
-    let shotStyle = 'normal', lockedStyle = null;
-    function styleOffered() { return !!player && !hooks.reduced(); }
-    function setShotStyle(st) {
-        shotStyle = st === 'fadeaway' ? 'fadeaway' : 'normal';
-        trace('shot style ' + shotStyle + (lockedStyle ? ' (this attempt stays ' + lockedStyle + ')' : ''));
-        paintStyle(); draw(); startLoop();
-    }
-    function paintStyle() { if (screen.setShotStyle) screen.setShotStyle({ shown: styleOffered(), on: shotStyle === 'fadeaway', locked: lockedStyle !== null && lockedStyle !== shotStyle }); }
-    function fadeawayNow() { return styleOffered() && (lockedStyle || shotStyle) === 'fadeaway'; }
-
-    /** which motion a category plays: Form F for every normal shot, the approved clips for Logo / Full Court, the
-     *  procedural turnaround for a fadeaway (two, three; a fadeaway from the logo or beyond plays the long clip) */
-    function animFor(category, style) {
-        if (category === 'logo' || category === 'full_court') {
-            const clip = clipForCategory(category);
-            const m = player && player.meta && player.meta.clips ? player.meta.clips[clip] : null;
-            if (player && player.clips[clip] && m) return { anim: 'clip', clip, release: m.releaseTime, duration: m.duration };
-            return { anim: 'formF' };
-        }
-        return { anim: style === 'fadeaway' && player ? 'fadeaway' : 'formF' };
-    }
-    /**
-     * Space down (or the touch button, Enter / Shoot for me with auto): plan the shot from where the player is and
-     * what the body is doing, start the motion. Returns true when an attempt started.
-     */
-    function pressShot(stamp, o = {}) {
-        const auto = o.auto === true;
-        if (attempt || prank) return false;
-        if (hooks.reduced() && !auto) { trace('press refused (reduced motion)'); try { hooks.refused && hooks.refused('reduced'); } catch (e) {} paintHint(); return false; }
-        if (!hooks.canAim()) { trace('press refused (not live)'); try { hooks.refused && hooks.refused('not-live'); } catch (e) {} paintHint(); return false; }
-        if (state !== 'aim' || ret) {
-            trace('press refused (' + (ret ? 'the ball is coming back' : state) + ')');
-            return false;
-        }
-        if (hooks.ballInNet()) return false;
-        const style = fadeawayNow() ? 'fadeaway' : 'normal';
-        const spot = { x: loco.x, z: loco.z }, toB = headingToRim(spot);
-        const zone = classifyShot(spot, { speed: loco.speed, style });
-        const a = animFor(zone.category, style);
-        const turn = a.anim === 'fadeaway' ? chooseTurn(loco.heading, toB, spot.z) : null;
-        const assist = aimCorrection && difficultyId !== 'realistic';
-        const plan = planShot({ anim: a.anim, speed: loco.speed, distance: zone.distance, category: zone.category, turn,
-                                clipRelease: a.release, clipDuration: a.duration, difficultyId, assist });
-        const plain = assist ? planShot({ anim: a.anim, speed: loco.speed, distance: zone.distance, category: zone.category, turn,
-                                          clipRelease: a.release, clipDuration: a.duration, difficultyId, assist: false }) : plan;
-        lockedStyle = style;
-        attempt = { id: ++attemptSeq, plan, plain, clock: createShotClock(plan), stamp: Number.isFinite(stamp) ? stamp : performance.now(),
-                    wall: o.from !== 'debug',              // the meter follows the wall clock (event timestamps), not frame dt
-                    zone, toB, spot, takeoff: null, ev: null, fired: false, auto, from: o.from || 'key', anim: a, prank: false,
-                    releaseId: null, point: null, error: null, style, gait: plan.gait, speed0: loco.speed, h0: loco.heading };
-        if (player) {
-            player.beginShot(plan, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, toBasket: toB, clipName: a.clip,
-                                     releaseTime: a.release, category: zone.category, distance: zone.distance,
-                                     brake: plan.fade && plan.fade.brake > 0 ? 1 : 0 });
-        }
-        trace('press #' + attempt.id + ' ' + plan.anim + ' ' + zone.category + ' ' + zone.distance.toFixed(2) + ' m, ' + plan.gait +
-              ', window ' + plan.windowMs.toFixed(0) + ' ms' + (auto ? ' (auto)' : ''));
-        paintStyle();
-        // Phase 18: one prank roll per manual attempt, before anything is released (Enter / Shoot for me never roll)
-        if (!auto && rollPrank()) { attempt.prank = true; startPrank('press'); return true; }
-        if (auto) { attempt.clock.releaseAuto(); setState('windup'); }
-        else {
-            meter.start(meterWindow(plan));
-            setState('drag');
-            hooks.status('Let go in the green.');
-        }
-        startLoop();
-        return true;
-    }
-    /** Space up: the timing, from the event timestamps (frame-rate independent) */
-    function releaseShot(stamp, why) {
-        const at = attempt;
-        if (!at || at.ev || at.auto || at.prank || at.fired) return false;
-        const t = Number.isFinite(stamp) ? (stamp - at.stamp) / 1000 : at.clock.t;
-        applyRelease(at, t, why);
-        return true;
-    }
-    function applyRelease(at, t, why) {
-        at.ev = evaluateRelease(at.plan, t);
-        at.clock.release(at.ev.t);
-        meter.set(meterFill(at.plan, at.ev.t)); meter.result(at.ev);
-        trace('up #' + at.id + ' ' + at.ev.label + ' (' + (at.ev.offsetMs >= 0 ? '+' : '') + at.ev.offsetMs.toFixed(0) + ' ms of ±' + (at.plan.windowMs / 2).toFixed(0) + ')' + (why ? ' [' + why + ']' : ''));
-        setState('windup');
-    }
-    /** the ball leaves the hands: the real hand point, the make from there, the timing error, the core flies it */
-    function fireAttempt() {
-        const at = attempt;
-        at.fired = true; meter.hide();
-        let P;
-        if (player) { const b = player.ballWorld(rigBall); P = { x: b.x, y: b.y, z: b.z }; player.markReleased(); }
-        else P = standingRelease(at.zone.category);
-        const spot = at.takeoff || { x: loco.x, z: loco.z };
-        const zone = classifyShot(spot, { speed: at.speed0, style: at.style });
-        const posNow = dynamicPosition(spot, zone.category, P, zone.zoneId);
-        shotPos = posNow; release = posNow.release; at.zone = zone; at.point = P;
-        const make = makeFrom(P, posNow);
-        const n = at.auto ? 0 : at.ev.n;
-        const err = launchError(n, { style: at.style, turnSign: at.plan.turn ? at.plan.turn.sign : 1 });
-        const sv = shotVelocity({ make, point: P, error: err, carrier: loco.velocity, params: world.params, spin: releaseSpin });
-        // Easy / assist: the wider window counts as assistance only when it made the difference
-        const plainN = at.auto ? 0 : (at.ev.t - at.plain.tIdeal) / at.plain.half;
-        const assistUsed = at.auto || (at.plan !== at.plain && Math.abs(plainN) > 1 && Math.abs(n) <= 1);
-        at.error = { n, w: err.w, along: err.along, angleDeg: err.angleDeg, lateral: err.lateral, momentum: err.momentum,
-                     speedFactor: sv.speedFactor, yawDeg: sv.yawDeg, carrier: loco.velocity };
-        at.releaseId = shoot(sv.velocity, { auto: at.auto, assistUsed, pulled: !at.auto, timing: at.ev ? at.ev.id : 'auto' }, P);
-        trace('release #' + at.releaseId + ' ' + zone.category + ' (' + posNow.id + ') from (' + P.x.toFixed(2) + ', ' + P.y.toFixed(2) + ', ' + P.z.toFixed(2) + ') at ' +
-              at.clock.firedAt.toFixed(3) + ' s · n ' + n.toFixed(2) + (assistUsed && !at.auto ? ' assisted' : ''));
-    }
-    function shoot(velocity, meta, point) {
-        const angularVelocity = releaseSpin(velocity);
-        const hoop = moving ? hoopTrack(moving, hoopTime) : undefined;
-        const id = lc.release({ position: shotPos, point: point || release, velocity, angularVelocity, assistUsed: meta.assistUsed === true, hoop });
-        flightTrack = hoop || null; hoopAcc = 0; banner = null;
-        currentRelease = id; autoShot = !!meta.auto; missT = -1; alpha = 0; lastFloorSpot = null;
-        setState('fly');
-        trace('core release #' + id + (autoShot ? ' (Shoot for me)' : '') + (meta.assistUsed ? ' assisted' : ''));
-        try { hooks.onRelease({ auto: autoShot, assistUsed: meta.assistUsed === true, releaseId: id, positionId: shotPos.id || pos.id }); } catch (e) {}
-        startLoop();
-        return id;
-    }
-    /** the motion is over (or dropped): the body blends back to the dribble / the run */
-    function endAttempt() {
-        if (!attempt) return;
-        attempt = null; meter.hide();
-        if (player && player.inShot) player.endShot();
-    }
-    function autoThrow() {
-        if (state !== 'aim' || !hooks.canAim() || hooks.reduced() || ret) return false;
-        return pressShot(performance.now(), { auto: true, from: 'auto' });
-    }
-    function instantShot(speedFactor) {
-        if (state !== 'aim' || !hooks.canAim()) return 0;
-        endAttempt();
-        const here = positionHere('normal');
-        shotPos = here.position; release = here.point;
-        const v0 = autoVelocity(), f = Number.isFinite(speedFactor) && speedFactor > 0 ? speedFactor : 1;
-        const t0 = hoopTime;
-        const id = shoot({ x: v0.x * f, y: v0.y * f, z: v0.z * f }, { auto: true, assistUsed: true }, release);
-        for (let i = 0; i < 200 && currentRelease === id && !lc.result; i++) lc.frame(0.1);
-        if (currentRelease !== id) return id;
-        flightTrack = null;
-        if (moving) { hoopTime = t0 + moving.period * MOVING_HOOP.reducedStepFraction; moving.pose(world, hoopTime); }
-        reset();
-        return id;
-    }
-    /* Phase 19: after a miss the ball comes back to the player wherever he is (no teleport, no spot reset) */
-    function pickup() {
-        endFlightClock();
-        missT = -1;
-        const from = { ...ballWorld() };
-        if (hooks.reduced()) { ret = null; pop = 0; setState(hooks.canAim() ? 'aim' : 'idle'); }
-        else { startReturn(from); setState('return'); startLoop(); }
-        try { hooks.onRest({ onRack: true, missed: true }); } catch (e) {}
-    }
-    function startReturn(from) {
-        const h = holdPoint(), d = Math.hypot(h.x - from.x, h.y - from.y, h.z - from.z);
-        ret = { from: { x: from.x, y: from.y, z: from.z }, t: 0, dur: clamp(0.4 + d * 0.07, 0.4, 1.3) };
-    }
-    function reset() {
-        const afterShot = state === 'fly' || state === 'scored' || state === 'return';
-        const from = afterShot && three ? { ...ballWorld() } : null;
-        lc.resolveNow('cancelled');
-        if (flightTrack) endFlightClock();
-        currentRelease = -1; missT = -1;
-        endAttempt();                                  // a shot in progress is dropped (nothing was released)
-        abortPrank('reset');                           // Phase 18: so is a prank (Roo leaves, the effect stops)
-        meter.hide(); lockedStyle = null;
-        pulse = -1; banner = null; ret = null;
-        if (spotDirty) { spotDirty = false; shotPos = pos; release = pos.release; placePlayer(pos.spot, false); placeMarks(); }
-        setState(hooks.canAim() ? 'aim' : 'idle');
-        // the ball flies back to the hands from where it was (a made shot under the basket) unless motion is reduced
-        if (from && !hooks.reduced() && state === 'aim' && !hooks.ballInNet()) startReturn(from);
-        paintStyle();
-        startLoop(); draw();
-    }
-
     /* ---------- update ---------- */
     const dirScratch = { x: 0, z: 0, m: 0 };
     function moveInput() {
@@ -685,99 +352,33 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     }
     /** the camera's horizontal look as a player heading (W walks that way) */
     function camHeading() { return fv ? Math.PI / 2 - fv.yaw : -Math.PI / 2; }
-    function stepPlayer(dt) {
-        const at = attempt;
-        if (at) {
-            const plan = at.plan;
-            if (!at.prank) {
-                // the time held, from the same clock as the key events (a slow frame cannot make the meter lag behind
-                // what the release will be judged on); the debug / test path uses the game clock
-                const heldT = at.wall && !isHeld() ? (performance.now() - at.stamp) / 1000 : at.clock.t;
-                // overcharge: Space still down when the indicator reaches the top
-                if (!at.ev && !at.auto && heldT >= plan.tFill) applyRelease(at, plan.tFill, 'overcharge');
-                const r = at.clock.step(dt), a = at.clock.a;
-                if (!at.fired && !at.ev && !at.auto) meter.set(meterFill(plan, heldT));
-                const takeoffAt = plan.anim === 'fadeaway' ? plan.fade.takeoff : plan.anim === 'clip' ? plan.tIdeal * 0.8 : FORM_F.takeoff;
-                if (!at.takeoff && a >= takeoffAt) at.takeoff = { x: loco.x, z: loco.z };
-                // the body: Form F keeps the momentum and turns to the basket; the fadeaway brakes (running) and the
-                // rig moves it (pivot, drift back); a long clip carries its own root motion
-                if (plan.anim === 'formF') loco.step(dt, null, { locked: true, bleed: MOVE.shotGlideRate, face: a < FORM_F.takeoff ? at.toB : undefined });
-                else if (plan.anim === 'fadeaway') { if (!player || !player.shotInfo.pivot) loco.step(dt, null, { locked: true, bleed: a < plan.fade.brake ? 9 : 4 }); }
-                else if (a < 0.6) loco.step(dt, null, { locked: true, bleed: 6, face: at.toB });
-                if (r.released) {
-                    if (player) {
-                        player.shotFrame(plan.release, 0, { x: loco.x, z: loco.z, heading: loco.heading });
-                        if (plan.anim !== 'formF') loco.sync(player.group.position.x, player.group.position.z, player.group.rotation.y);
-                    }
-                    if (!at.takeoff) at.takeoff = { x: loco.x, z: loco.z };
-                    fireAttempt();
-                    if (attempt !== at) return;
-                }
-                if (player) {
-                    player.shotFrame(at.clock.a, dt, { x: loco.x, z: loco.z, heading: loco.heading });
-                    if (plan.anim !== 'formF') loco.sync(player.group.position.x, player.group.position.z, player.group.rotation.y);
-                }
-                const inp = at.fired ? moveInput() : null;
-                if (at.clock.a >= plan.end - 0.02 || (at.fired && at.clock.a > plan.release + 0.55 && inp && inp.dir)) endAttempt();
-            } else {                                                   // Roo's prank: the player gathers the ball and holds it
-                if (at.clock.a < 0.3) at.clock.step(dt);
-                loco.step(dt, null, { locked: true, bleed: 9 });
-                if (player) player.shotFrame(Math.min(at.clock.a, 0.3), dt, { x: loco.x, z: loco.z, heading: loco.heading });
-            }
-            if (attempt) return;
-        }
-        const inp = moveInput();
-        loco.step(dt, state === 'prank' ? null : inp.dir, { sprint: inp.sprint, analog: inp.analog });
-        if (player) player.locomotion(dt, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, hasBall: holds() });
-    }
     function update(dt) {
-        if (moving && !hooks.reduced() && !flightTrack) {
-            hoopAcc += Math.min(dt, 0.25);
-            const n = Math.floor(hoopAcc / lc.stepper.dt + 1e-9);
-            if (n > 0) { hoopTime += n * lc.stepper.dt; hoopAcc -= n * lc.stepper.dt; moving.pose(world, hoopTime); }
-        }
         const fx = Math.min(dt, 0.1);
-        if (banner) { banner.t += fx; if (banner.t > 1.6) banner = null; }
-        if (state === 'fly' || state === 'scored') {
-            const r = lc.frame(dt); alpha = r.alpha;
-            const s = lc.state;
-            if (state === 'fly' && missT >= 0) {
-                missT += dt;
-                const sp = Math.hypot(s.v.x, s.v.y, s.v.z), supported = s.p.y <= BALL.radius + 0.002;
-                if (s.sleeping || (supported && sp < PICKUP.slowSpeed) || (missT > PICKUP.lowAfter && s.p.y < PICKUP.lowHeight) || missT > PICKUP.maxWait) pickup();
-            }
-        }
-        stepPlayer(fx);
+        flow.stepShot(dt);
         stepHoopFx(dt);
-        if (state === 'prank' && prank) stepPrank(fx);
+        if (flow.state === 'prank' && prank) stepPrank(fx);
         if (prankFx && prankFx.active) prankFx.update(Math.min(dt, 0.05));
-        if (ret) {
-            ret.t += fx / ret.dur;
-            if (ret.t >= 1) {
-                ret = null;
-                if (state === 'return') setState(hooks.canAim() ? 'aim' : 'idle');   // a missed ball back in the hands
-                else draw();
-            }
-        }
+        flow.stepReturn(fx);
         if (pulse >= 0) { pulse += fx; if (pulse > 0.8) pulse = -1; }
         if (pop >= 0) { pop += fx; if (pop > 0.3) pop = -1; }
         updateCamera(fx);
+        if (three) three.update(fx, { reduced: hooks.reduced(), camera: three.camera });
     }
     /** Phase 11: drawn net (fixed steps of its quality level, at most its step cap per frame) and rim wobble (1/480 s) */
     const fxOff = { x: 0, z: 0 };
     function stepHoopFx(dt) {
         if (!three) return;
-        const t = three, o = moving ? moving.offsetAt(hoopNow(), fxOff) : OFF;
+        const t = three, o = flow.moving ? flow.moving.offsetAt(hoopNow(), fxOff) : OFF;
         if (hooks.reduced()) {                                       // nothing decorative moves: net and rim at rest
             if (fxAwake > 0 || wobble.tilt !== 0 || t.netBall) { wobble.reset(); t.netSim.reset(0, o); fxAwake = 0; t.netBall = null; }
             return;
         }
-        const flying = (state === 'fly' || state === 'scored') && lc.state;
+        const flying = (flow.state === 'fly' || flow.state === 'scored') && lc.state;
         let b = null;
         if (flying) { const w = ballWorld(); b = { x: w.x, y: w.y, z: w.z }; }
         const near = b && Math.hypot(b.x - RIM.centre.x - o.x, b.y - (RIM.centre.y - NET_MODEL.depth / 2), b.z - RIM.centre.z - o.z) < FX.near;
         if (near) { fxAwake = FX.awake; fxSince = 0; }
-        if (!(fxAwake > 0) && !moving) { t.netBall = null; return; }
+        if (!(fxAwake > 0) && !flow.moving) { t.netBall = null; return; }
         let left = Math.min(dt, 0.125);
         while (left > 1e-9) { const h = Math.min(left, 1 / 480); wobble.step(h); left -= h; }
         t.netSim.advance(Math.min(dt, 0.25), wobble.tilt, o, near ? (t.netBall || b) : null, near ? b : null);
@@ -806,214 +407,36 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         }
     }
     /* ---------- Phase 19 camera ---------- */
-    function followPose() {
-        const d = headingToRim(loco), fx = Math.sin(d), fz = Math.cos(d), C = CAMERA3D;
-        // behind the player on the line away from the basket, a little to his right (the shooting hand and the ball
-        // stay in view, the rim over his left shoulder)
-        const rx = -fz, rz = fx;
-        return { eye: { x: loco.x - fx * C.back + rx * C.side, y: C.height, z: loco.z - fz * C.back + rz * C.side },
-                 target: { x: loco.x + fx * C.look, y: C.lookY, z: loco.z + fz * C.look } };
-    }
     function camReset() {
-        if (!fv) return;
-        fv.halt(); fv.set(followPose()); camMode = 'follow';
-        lastFollow = { x: loco.x, z: loco.z };
+        if (fv) fv = stepCamera(fv, loco, { type: 'reset' });
     }
     function updateCamera(dt) {
         if (!fv) return;
-        const dx = loco.x - lastFollow.x, dz = loco.z - lastFollow.z;
-        lastFollow.x = loco.x; lastFollow.z = loco.z;
-        if (camMode === 'follow' && (dx || dz)) fv.translate(dx, 0, dz);
-        if (fsCam) {
-            if (camKeys.has('up') || camKeys.has('down') || camKeys.has('left') || camKeys.has('right')) { if (camMode !== 'free') { camMode = 'free'; trace('camera: free (arrows)'); } }
-            fv.slide(camKeys, dt);
-        }
-        if (player) fv.setAvoid(player.boneWorld('head', headScratch));
+        const before = fv.mode;
+        const head = player ? player.boneWorld('head', headScratch) || null : undefined;
+        const at = flow.attempt;
+        const shot = at && at.plan.drive && !at.prank
+            ? { anim: at.plan.anim, t: at.clock.a, end: at.plan.end, target: at.plan.drive.rim.centre } : undefined;
+        fv = stepCamera(fv, { x: loco.x, z: loco.z, heading: loco.heading, head, shot },
+            { type: 'frame', fullscreen: fsCam, keys: camKeys, reducedMotion: hooks.reduced(), aspect: W / H }, dt);
+        if (before !== fv.mode && fv.mode === 'free') trace('camera: free (arrows)');
     }
     const headScratch = new THREE.Vector3();
     function busy() {
-        return state === 'fly' || state === 'scored' || state === 'return' || state === 'drag' || state === 'windup' ||
-               pulse >= 0 || pop >= 0 || banner !== null || (moving !== null && !hooks.reduced()) ||
+        return flow.state === 'fly' || flow.state === 'scored' || flow.state === 'return' || flow.state === 'drag' || flow.state === 'windup' ||
+               pulse >= 0 || pop >= 0 || banner !== null || (flow.moving !== null && !hooks.reduced()) ||
+               !!(three && three.animating && !hooks.reduced()) ||
                fxAwake > 0 || camKeys.size > 0 || (fv !== null && fv.moving) ||
-               state === 'prank' || (prankFx !== null && prankFx.active) ||
-               attempt !== null || ret !== null || moveKeys.size > 0 || loco.speed > 0 || (touch.shown && touch.axis.m > 0) ||
-               (player !== null && (player.blending || state === 'aim'));        // the dribble never stops while the ball is live
+               flow.state === 'prank' || (prankFx !== null && prankFx.active) ||
+               flow.attempt !== null || flow.ret !== null || moveKeys.size > 0 || loco.speed > 0 || (touch.shown && touch.axis.m > 0) ||
+               (player !== null && (player.blending || flow.state === 'aim'));        // the dribble never stops while the ball is live
     }
 
     /* ---------- scene ---------- */
-    /** Phase 11: textures for this scene (canvases are painted once and shared; the GPU textures are this scene's) */
-    function textures(q) {
-        const tex = [];
-        const mk = (canvas, srgb, setup) => { const t = new THREE.CanvasTexture(canvas); if (srgb) t.colorSpace = THREE.SRGBColorSpace; if (setup) setup(t); tex.push(t); return t; };
-        const bc = paintBall(q.ballTexture[0], q.ballTexture[1], q.ballBump);
-        const ball = mk(bc.map, true), ballBump = bc.bump ? mk(bc.bump, false) : null;
-        const rep = t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(14, 14); };
-        const wood = mk(paintWood(q.floorTexture), true, rep), asphalt = mk(paintAsphalt(q.floorTexture), true, rep);
-        const board = mk(paintBoard(q.boardTexture), true);
-        const rope = q.knots ? mk(paintRope(), true, t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 14); }) : null;
-        return { list: tex, ball, ballBump, wood, asphalt, board, rope };
-    }
-    function floorLines(segs) {
-        const pts = [], y = 0.004, seg = (a, b) => { pts.push(a.x, y, a.z, b.x, y, b.z); };
-        const arc = (cx, cz, r, a0, a1, n) => { for (let i = 0; i < n; i++) { const t0 = a0 + (a1 - a0) * i / n, t1 = a0 + (a1 - a0) * (i + 1) / n;
-            seg({ x: cx + r * Math.cos(t0), z: cz + r * Math.sin(t0) }, { x: cx + r * Math.cos(t1), z: cz + r * Math.sin(t1) }); } };
-        const b = COURT.bounds;
-        seg({ x: b.minX, z: b.minZ }, { x: b.maxX, z: b.minZ }); seg({ x: b.maxX, z: b.minZ }, { x: b.maxX, z: b.maxZ });
-        seg({ x: b.maxX, z: b.maxZ }, { x: b.minX, z: b.maxZ }); seg({ x: b.minX, z: b.maxZ }, { x: b.minX, z: b.minZ });
-        seg({ x: COURT.halfCourtX, z: b.minZ }, { x: COURT.halfCourtX, z: b.maxZ });
-        arc(COURT.halfCourtX, 0, LINES.centreCircleRadius, 0, 2 * Math.PI, segs);
-        const L = LINES.laneHalfWidth, ft = LINES.freeThrowX;
-        seg({ x: b.minX, z: -L }, { x: ft, z: -L }); seg({ x: ft, z: -L }, { x: ft, z: L }); seg({ x: ft, z: L }, { x: b.minX, z: L });
-        arc(ft, 0, LINES.centreCircleRadius, -Math.PI / 2, Math.PI / 2, segs / 2);
-        const cz = LINES.cornerThreeZ, ex = LINES.cornerThreeEndX, R = LINES.threePointRadius, a = Math.atan2(cz, ex);
-        seg({ x: b.minX, z: cz }, { x: ex, z: cz }); seg({ x: b.minX, z: -cz }, { x: ex, z: -cz });
-        arc(0, 0, R, -a, a, segs);
-        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-        return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xEEE7D2, transparent: true, opacity: 0.85 }));
-    }
     function build() {
-        const level = levelNow(), q = QUALITY_LEVELS[level];
-        const canvas = document.createElement('canvas');
-        canvas.id = 'hoopCanvas3d'; canvas.className = 'court-canvas3d';
-        canvas.setAttribute('aria-hidden', 'true');
-        canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
-        let renderer;
-        try { renderer = new THREE.WebGLRenderer({ canvas, antialias: q.antialias, alpha: false, powerPreference: 'low-power' }); }
-        catch (e) { throw new Error('webgl2-unavailable'); }
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.maxPixelRatio));
-        renderer.setClearColor(SCENE3D.bg, 1);
-        // Phase 11: filmic tone mapping as the reference; real shadows on High only (Low keeps the blob shadow)
-        renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = SCENE3D.exposure;
-        renderer.shadowMap.enabled = q.shadows; if (q.shadows) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-        const T = textures(q);
-        const scene = new THREE.Scene();
-        scene.background = new THREE.Color(SCENE3D.bg);
-        scene.fog = new THREE.Fog(SCENE3D.bg, SCENE3D.fogNear, SCENE3D.fogFar);
-        const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 120);
-        // Phase 12: an evening court after the reference page: a low cool sky, the warm key spot over the free-throw
-        // area onto the basket, a cool back light, a warm fill, and two wide floodlights so the whole 28 m court and
-        // the far end read at night (spots only: cheap on phones; real shadows from the key light on High)
-        const hemi = new THREE.HemisphereLight(0x8FA3B8, 0x0A0806, 0.55); scene.add(hemi);
-        const sun = new THREE.DirectionalLight(0xFFE2C4, 0.55); sun.position.set(8, 12, 5); scene.add(sun);
-        const key = new THREE.SpotLight(0xFFF0DC, 170, 32, 0.6, 0.55, 1.6);
-        key.position.set(4.8, 8.5, 2.2); key.target.position.set(0.6, 1.4, 0); scene.add(key); scene.add(key.target);
-        if (q.shadows) {
-            key.castShadow = true; key.shadow.mapSize.set(q.shadowMap, q.shadowMap);
-            key.shadow.bias = -0.0002; key.shadow.normalBias = 0.015; key.shadow.camera.near = 2; key.shadow.camera.far = 22;
-        }
-        const back = new THREE.SpotLight(0xA9C8FF, 60, 26, 0.7, 0.6, 1.6);
-        back.position.set(-4.5, 7, -3.5); back.target.position.set(0.2, 2.6, 0); scene.add(back); scene.add(back.target);
-        const floodA = new THREE.SpotLight(0xFFE9C8, 140, 40, 0.95, 0.8, 1.4);
-        floodA.position.set(7, 14, -9); floodA.target.position.set(7, 0, 0); scene.add(floodA); scene.add(floodA.target);
-        const floodB = new THREE.SpotLight(0xFFE9C8, 140, 40, 0.95, 0.8, 1.4);
-        floodB.position.set(19, 14, 9); floodB.target.position.set(19, 0, 0); scene.add(floodB); scene.add(floodB.target);
-
-        const b = COURT.bounds, cw = b.maxX - b.minX + 6, cd = b.maxZ - b.minZ + 6;
-        // the plain floor: shown until the court model is in (and if it never comes), hidden under it afterwards
-        const floor = new THREE.Mesh(new THREE.PlaneGeometry(cw, cd), new THREE.MeshStandardMaterial({ color: 0x3A4C62, map: T.asphalt, roughness: 0.8, metalness: 0 }));
-        floor.rotation.x = -Math.PI / 2; floor.position.set((b.minX + b.maxX) / 2, 0, 0); floor.receiveShadow = q.shadows; scene.add(floor);
-        const paint = new THREE.Mesh(new THREE.PlaneGeometry(LINES.freeThrowX - b.minX, LINES.laneHalfWidth * 2),
-                                     new THREE.MeshLambertMaterial({ color: 0x24344A, transparent: true, opacity: 0.55, depthWrite: false }));
-        paint.rotation.x = -Math.PI / 2; paint.position.set((LINES.freeThrowX + b.minX) / 2, 0.002, 0); scene.add(paint);
-        const lines = floorLines(q.lineCircleSegments); scene.add(lines);
-        const spotMark = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 32), new THREE.MeshBasicMaterial({ color: 0xD9A441, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
-        spotMark.rotation.x = -Math.PI / 2; spotMark.position.y = 0.006; scene.add(spotMark);
-        // where the ball came to rest and will be shot from (only when that is not the selected spot)
-        const retryMark = new THREE.Mesh(new THREE.RingGeometry(0.13, 0.19, 32), new THREE.MeshBasicMaterial({ color: 0x7FD1C7, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
-        retryMark.rotation.x = -Math.PI / 2; retryMark.position.y = 0.007; retryMark.visible = false; scene.add(retryMark);
-
-        // support (fixed) + the moving basket group (board, bracket, rim, net)
-        const sx = COURT.baselineX - SUPPORT_MODEL.behindBaseline;
-        const support = new THREE.Mesh(new THREE.BoxGeometry(SUPPORT_MODEL.depthX, SUPPORT_MODEL.height, SUPPORT_MODEL.halfWidthZ * 2), new THREE.MeshStandardMaterial({ color: 0x23262B, roughness: 0.55, metalness: 0.4 }));
-        support.position.set(sx, SUPPORT_MODEL.height / 2, 0); scene.add(support);
-        const hoop = new THREE.Group(); scene.add(hoop);
-        const bw = BACKBOARD.max.x - BACKBOARD.min.x, bh = BACKBOARD.max.y - BACKBOARD.min.y, bd = BACKBOARD.max.z - BACKBOARD.min.z;
-        // OPAQUE board (depth-written, drawn with the other opaque meshes): a ball behind it is hidden, one in front
-        // is drawn over it, so a ball can never seem to pass through the board's solid volume. Exactly the collider box.
-        // Phase 11: acrylic face with a dark metal frame band painted INSIDE the box (nothing sticks out of the collider)
-        const board = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), new THREE.MeshStandardMaterial({ color: 0xF2F2EE, map: T.board, roughness: 0.32, metalness: 0.05 }));
-        board.position.set((BACKBOARD.min.x + BACKBOARD.max.x) / 2, (BACKBOARD.min.y + BACKBOARD.max.y) / 2, (BACKBOARD.min.z + BACKBOARD.max.z) / 2);
-        board.castShadow = q.shadows; board.receiveShadow = q.shadows; hoop.add(board);
-        const boardEdges = new THREE.LineSegments(new THREE.EdgesGeometry(board.geometry), new THREE.LineBasicMaterial({ color: 0x2A2D31 }));
-        boardEdges.position.copy(board.position); hoop.add(boardEdges);
-        const boxPts = [[-0.295, 0.0], [0.295, 0.0], [0.295, 0.45], [-0.295, 0.45], [-0.295, 0.0]].map(([z, y]) => new THREE.Vector3(BACKBOARD.max.x + 0.003, RIM.topHeight + 0.15 - 0.15 + y, z));
-        const boxLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(boxPts), new THREE.LineBasicMaterial({ color: 0xC8372A })); hoop.add(boxLine);
-        const boardToSupport = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(BACKBOARD.min.x - sx), 0.08, 0.08), support.material);
-        boardToSupport.position.set((BACKBOARD.min.x + sx) / 2, (BACKBOARD.min.y + BACKBOARD.max.y) / 2, 0); hoop.add(boardToSupport);
-        // Phase 11: the rim and its bracket hang on a pivot at the board face; the pivot tilts with the drawn wobble
-        const rimPivot = new THREE.Group(); rimPivot.position.set(BACKBOARD.faceX, RIM.centre.y, RIM.centre.z); hoop.add(rimPivot);
-        const rimMat = new THREE.MeshStandardMaterial({ color: 0xD9561A, roughness: 0.38, metalness: 0.25 });
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(RIM.majorRadius, Math.max(RIM.tubeRadius, 0.012), q.rimSegments[0], q.rimSegments[1]), rimMat);
-        rim.rotation.x = Math.PI / 2; rim.position.set(RIM.centre.x - BACKBOARD.faceX, 0, 0); rim.castShadow = q.shadows; rimPivot.add(rim);
-        const bracket = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(BACKBOARD.max.x - (RIM.centre.x - RIM.majorRadius)), 0.03, 0.1), rimMat);
-        bracket.position.set((BACKBOARD.max.x + RIM.centre.x - RIM.majorRadius) / 2 - BACKBOARD.faceX, 0, 0); bracket.castShadow = q.shadows; rimPivot.add(bracket);
-        // Phase 11: the net is a rope lattice (immersive/netSim.js), drawn in world space as instanced strands + knots
-        const netSim = createNetSim({ cols: q.netCols, rows: q.netRows, iters: q.netIters, step: q.netStep, maxSteps: q.netMaxSteps });
-        const ropeMat = new THREE.MeshStandardMaterial({ color: 0xF4EFE2, map: T.rope, bumpMap: T.rope, bumpScale: 0.8, roughness: 0.86 });
-        const net = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0033, 0.0033, 1, q.ropeRadialSegments, 1, true), ropeMat, netSim.segA.length);
-        net.instanceMatrix.setUsage(THREE.DynamicDrawUsage); net.frustumCulled = false; net.castShadow = q.shadows; scene.add(net);
-        const knots = q.knots ? new THREE.InstancedMesh(new THREE.SphereGeometry(0.0058, 8, 6), ropeMat, netSim.nodes - netSim.cols) : null;
-        if (knots) { knots.instanceMatrix.setUsage(THREE.DynamicDrawUsage); knots.frustumCulled = false; knots.castShadow = q.shadows; scene.add(knots); }
-        const ring = new THREE.Mesh(new THREE.RingGeometry(RIM.majorRadius, RIM.majorRadius + 0.05, 48), new THREE.MeshBasicMaterial({ color: 0xF4D48A, transparent: true, opacity: 0, side: THREE.DoubleSide }));
-        ring.rotation.x = -Math.PI / 2; ring.position.set(RIM.centre.x, RIM.centre.y + 0.01, RIM.centre.z); hoop.add(ring);
-
-        const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL.radius, q.ballSegments[0], q.ballSegments[1]),
-                                    new THREE.MeshStandardMaterial({ map: T.ball, bumpMap: T.ballBump, bumpScale: T.ballBump ? 1.2 : 0, roughness: 0.74, metalness: 0 }));
-        ball.castShadow = q.shadows; scene.add(ball);
-        const shadow = new THREE.Mesh(new THREE.CircleGeometry(BALL.radius, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
-        shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.005; scene.add(shadow);
-        const dotsGeo = new THREE.BufferGeometry(); dotsGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(3 * 400), 3)); dotsGeo.setDrawRange(0, 0);
-        const dots = new THREE.Points(dotsGeo, new THREE.PointsMaterial({ color: 0xF4D48A, size: 0.06, transparent: true, opacity: 0.85 }));
-        scene.add(dots);
-
-        // DOM overlays inside the stage: the arc control (pointer / touch / keys) and the text label / banner
-        const arc = document.createElement('label');
-        arc.className = 'court3d-arc';
-        // Phase 08: a vertical control on the stage's right edge, middle height: the hoop is always centred in the
-        // player's view, so the edge never covers board, rim or the held ball on any screen width
-        arc.style.cssText = 'position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:4px;' +
-                            'padding:6px 3px;border-radius:16px;background:rgba(14,16,20,.74);border:1px solid rgba(255,255,255,.09);color:#e9ecef;font:600 11px/1 system-ui,sans-serif;z-index:3;backdrop-filter:blur(8px);';
-        arc.textContent = 'Arc';
-        const arcIn = document.createElement('input');
-        arcIn.type = 'range'; arcIn.id = 'hoopArc'; arcIn.step = '1'; arcIn.setAttribute('aria-label', 'Shot arc in degrees');
-        arcIn.style.cssText = 'writing-mode:vertical-lr;direction:rtl;width:32px;height:96px;margin:0;accent-color:#ff7a2f;touch-action:none;';
-        const arcOut = document.createElement('span'); arcOut.style.cssText = 'min-width:28px;text-align:right;font-variant-numeric:tabular-nums;';
-        arc.appendChild(arcIn); arc.appendChild(arcOut); arc.hidden = true;
-        const label = document.createElement('div');
-        label.className = 'court3d-label';
-        label.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-100%);max-width:60%;padding:3px 8px;border-radius:8px;pointer-events:none;' +
-                              'background:rgba(4,5,7,.72);color:#ffd3b5;font:600 12px/1.25 system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;';
-        const bannerEl = document.createElement('div');
-        bannerEl.style.cssText = 'position:absolute;left:50%;top:22%;transform:translateX(-50%);color:#ff7a2f;font:800 22px/1 system-ui,sans-serif;' +
-                                 'text-shadow:0 2px 8px rgba(0,0,0,.6);pointer-events:none;z-index:1;';
-        const chip = document.createElement('div');
-        chip.className = 'court3d-retry'; chip.hidden = true;
-        chip.style.cssText = 'position:absolute;left:12px;top:36px;max-width:58%;padding:4px 9px;border-radius:999px;background:rgba(14,16,20,.8);' +
-                             'color:#9fd8ff;font:600 11px/1.2 system-ui,sans-serif;z-index:2;pointer-events:none;';
-        // Phase 08: where the ball is when a long flight takes it out of the frame (an edge marker, not a control)
-        const offEl = document.createElement('div');
-        offEl.className = 'court3d-offscreen'; offEl.hidden = true; offEl.setAttribute('aria-hidden', 'true');
-        offEl.style.cssText = 'position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;pointer-events:none;z-index:2;' +
-                              'background:rgba(232,116,59,.92);box-shadow:0 0 0 2px rgba(255,255,255,.75);';
-        const offArrow = document.createElement('div');
-        offArrow.style.cssText = 'position:absolute;left:50%;top:50%;width:0;height:0;margin:-6px 0 0 -5px;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid #fff;';
-        offEl.appendChild(offArrow);
-        const mats = { hemi, sun, key, floor: floor.material, paint: paint.material, lines: lines.material, support: support.material, arm: boardToSupport.material,
-                       board: board.material, edges: boardEdges.material, box: boxLine.material, rim: rimMat, net: ropeMat };
-        netSim.reset(0, null);
-        const t = { renderer, scene, camera, canvas, ball, shadow, hoop, board, net, knots, netSim, rimPivot, ring, rim, rimMat, dots, spotMark, retryMark, chip, tex: T, arc, arcIn, arcOut, label, bannerEl,
-                    offEl, offArrow, mats, level, q, netBall: null, floor, paint, model: null, modelInfo: null };
-        if (gltf) addModel(t);                          // a quality rebuild reuses the parsed model (no new download)
-        if (player) { player.setShadows(q.shadows); scene.add(player.group); }     // ... and the parsed player
-        return t;
-    }
-    /* ---------- Phase 12: the court model ---------- */
-    /** put a placed copy of the parsed model in a scene (first load and every quality rebuild) */
-    function addModel(t) {
-        const placed = placeCourtModel(gltf, { shadows: t.q.shadows, anisotropy: Math.min(t.q.antialias ? 8 : 2, t.renderer.capabilities.getMaxAnisotropy()) });
-        t.model = placed.group; t.modelInfo = placed.info;
-        t.scene.add(placed.group);
-        t.floor.visible = false;                                         // the model's floor takes over (lines stay the game's)
+        const level = levelNow();
+        if (player) player.setCloth(level === 'high');
+        return buildScene(level, { gltf, player, reduced: hooks.reduced() });
     }
     /** once per mount: fetch + parse, then show; never blocks a shot; errors leave the plain court playable */
     function startModel() {
@@ -1029,7 +452,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (ac2 !== modelAc || !mounted) return;                     // left (or reloaded) while it was loading
             gltf = g; modelState = 'ready'; modelMs = performance.now() - t0; modelAc = null; modelBytes = g.byteLength || modelBytes;
             screen.setLoading(null);
-            if (three) { addModel(three); draw(); startLoop(); }
+            if (three) { addModel(three, gltf); draw(); startLoop(); }
         }, e => {
             if (ac2 !== modelAc) return;
             modelAc = null;
@@ -1048,7 +471,8 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             shooterAc = null;
             try { player = createPlayerRig(g, { shadows: !!(three && three.q.shadows), seed: 19 }); shooterBytes = g.byteLength || 0; shooterState = 'ready'; }
             catch (e) { shooterState = 'error'; shooterError = String(e && e.message || e); return; }
-            if (three) { three.scene.add(player.group); }
+            if (three) addPlayer(three, player);
+            player.setCloth(levelNow() === 'high');
             player.locomotion(0, { x: loco.x, z: loco.z, heading: loco.heading, speed: 0, hasBall: holds() });
             screen.setCredit(SHOOTER_CREDIT);
             paintStyle(); draw(); startLoop();
@@ -1058,14 +482,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (!mounted) { shooterState = 'idle'; return; }
             shooterState = 'error'; shooterError = String(e && e.message || e);
         });
-    }
-    const coreScratch = { x: 0, y: 0, z: 0 };
-    /** the simulated ball between two physics steps, or null when the core is not flying one */
-    function coreBall() {
-        if (!((state === 'fly' || state === 'scored') && lc.state)) return null;
-        const s = lc.state;
-        coreScratch.x = s.pPrev.x + (s.p.x - s.pPrev.x) * alpha; coreScratch.y = s.pPrev.y + (s.p.y - s.pPrev.y) * alpha; coreScratch.z = s.pPrev.z + (s.p.z - s.pPrev.z) * alpha;
-        return coreScratch;
     }
     function paintSession() {
         const pct = session.shots ? Math.round(100 * session.made / session.shots) : 0;
@@ -1077,7 +493,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (fsCam) return;
         if (onOff === freeTouch) return;
         freeTouch = onOff; fvBy = onOff ? 'user' : null;
-        camPtrs.clear(); camGesture = null;
+        camPtrs.clear();
         if (!onOff) camReset();
         trace('free view ' + (onOff ? 'on' : 'off'));
         paintCameraMode(); paintStyle(); paintHint(); draw(); startLoop();
@@ -1086,13 +502,13 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     function toShooter() { camReset(); trace('camera reset'); draw(); startLoop(); }
     function placeMarks() {
         if (!three) return;
-        three.spotMark.position.x = pos.spot.x; three.spotMark.position.z = pos.spot.z;
+        three.spotMark.position.x = flow.pos.spot.x; three.spotMark.position.z = flow.pos.spot.z;
         three.retryMark.visible = false; three.chip.hidden = true;
     }
     function applyCamera() {
         if (!three || !fv) return;
-        const cam = three.camera, e = fv.eye, t = fv.target(10);
-        if (cam.fov !== CAMERA3D.fov) { cam.fov = CAMERA3D.fov; cam.updateProjectionMatrix(); }
+        const cam = three.camera, e = fv.eye, t = fv.target;
+        if (cam.fov !== fv.fovDeg) { cam.fov = fv.fovDeg; cam.updateProjectionMatrix(); }
         cam.position.set(e.x, e.y, e.z); cam.lookAt(t.x, t.y, t.z); cam.updateMatrixWorld();
     }
     function layout() {
@@ -1100,7 +516,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         const w = screen.gl.clientWidth, h = screen.gl.clientHeight;
         if (!w || !h) return false;
         W = w; H = h;
-        three.renderer.setSize(W, H, false);
+        three.resize(W, H);
         three.camera.aspect = W / H; three.camera.updateProjectionMatrix();
         layoutTouch();
         return true;
@@ -1133,20 +549,20 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     /** the ball as drawn: the core's flight (from the very hand point it left), the net (reduced + armed reminder),
      *  the way back to the hands (to wherever the player is now), or the hands themselves (dribble, gather, shot) */
     function ballWorld() {
-        if ((state === 'fly' || state === 'scored') && lc.state) {
+        if ((flow.state === 'fly' || flow.state === 'scored') && lc.state) {
             const s = lc.state;
-            scratch.x = s.pPrev.x + (s.p.x - s.pPrev.x) * alpha; scratch.y = s.pPrev.y + (s.p.y - s.pPrev.y) * alpha; scratch.z = s.pPrev.z + (s.p.z - s.pPrev.z) * alpha;
+            scratch.x = s.pPrev.x + (s.p.x - s.pPrev.x) * flow.alpha; scratch.y = s.pPrev.y + (s.p.y - s.pPrev.y) * flow.alpha; scratch.z = s.pPrev.z + (s.p.z - s.pPrev.z) * flow.alpha;
             return scratch;
         }
-        if (hooks.ballInNet() && state === 'aim') {
-            const o = moving ? moving.offsetAt(hoopNow(), OFF) : OFF;
+        if (hooks.ballInNet() && flow.state === 'aim') {
+            const o = flow.moving ? flow.moving.offsetAt(hoopNow(), OFF) : OFF;
             scratch.x = RIM.centre.x + o.x; scratch.y = RIM.centre.y - 0.22; scratch.z = RIM.centre.z + o.z; return scratch;
         }
         const h = holdPoint();
-        if (ret) {
-            const u = Math.min(ret.t, 1), e = 1 - Math.pow(1 - u, 3);
-            scratch.x = ret.from.x + (h.x - ret.from.x) * e; scratch.y = ret.from.y + (h.y - ret.from.y) * e + 0.6 * Math.sin(Math.PI * u);
-            scratch.z = ret.from.z + (h.z - ret.from.z) * e;
+        if (flow.ret) {
+            const u = Math.min(flow.ret.t, 1), e = 1 - Math.pow(1 - u, 3);
+            scratch.x = flow.ret.from.x + (h.x - flow.ret.from.x) * e; scratch.y = flow.ret.from.y + (h.y - flow.ret.from.y) * e + 0.6 * Math.sin(Math.PI * u);
+            scratch.z = flow.ret.from.z + (h.z - flow.ret.from.z) * e;
             return scratch;
         }
         scratch.x = h.x; scratch.y = h.y; scratch.z = h.z;
@@ -1155,20 +571,20 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     const spinQ = new THREE.Quaternion(), spinAxis = new THREE.Vector3(1, 0, 0), meterPx = { x: 0, y: 0 };
     function draw() {
         if (!three || !mounted || !W) return;
-        const t = three, o = moving ? moving.offsetAt(hoopNow(), OFF) : OFF;
+        const t = three, o = flow.moving ? flow.moving.offsetAt(hoopNow(), OFF) : OFF;
         applyCamera();
         t.hoop.position.set(o.x, 0, o.z);
         const bw = ballWorld();
         t.ball.position.set(bw.x, bw.y, bw.z);
-        if ((state === 'fly' || state === 'scored') && lc.state) { const q = lc.state.q; t.ball.quaternion.set(q.x, q.y, q.z, q.w); }
+        if ((flow.state === 'fly' || flow.state === 'scored') && lc.state) { const q = lc.state.q; t.ball.quaternion.set(q.x, q.y, q.z, q.w); }
         else if (player && !hooks.reduced()) {                          // the dribble spins the ball forward
             spinAxis.set(Math.cos(loco.heading), 0, -Math.sin(loco.heading));
             t.ball.quaternion.copy(spinQ.setFromAxisAngle(spinAxis, player.ballSpin));
         }
         const sc = pop >= 0 ? 0.2 + 0.8 * (1 - Math.pow(1 - pop / 0.3, 2)) : 1;
         t.ball.scale.setScalar(sc);
-        t.ball.visible = state !== 'idle';
-        if (state === 'prank' && prank) {                 // Phase 18: the ball swells and trembles, then it is gone
+        t.ball.visible = flow.state !== 'idle';
+        if (flow.state === 'prank' && prank) {                 // Phase 18: the ball swells and trembles, then it is gone
             const ph = prankPhase(prank.t, prank.rooFor);
             t.ball.visible = ph.ball;
             if (ph.ball) {
@@ -1181,21 +597,19 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             const age = prank.t - prank.shakeAt;
             if (age >= 0 && age < 0.32) { const a = 0.022 * (1 - age / 0.32); t.camera.position.x += Math.sin(age * 90) * a; t.camera.position.y += Math.cos(age * 117) * a * 0.7; t.camera.updateMatrixWorld(); }
         }
-        // High: the key light casts the real shadow near the basket; the blob stands in elsewhere and on Low
-        t.shadow.visible = t.ball.visible && (!t.q.shadows || bw.x > 9); t.shadow.position.x = bw.x; t.shadow.position.z = bw.z;
-        t.shadow.material.opacity = 0.32 * clamp(1 - bw.y / 6, 0.15, 1);
+        t.syncBallShadow(bw, t.ball.visible);
         t.rimPivot.rotation.z = -wobble.tilt;                        // + tilt = front edge down (about the board-side axis)
         drawNet(t);
         t.ring.material.opacity = pulse >= 0 ? 0.9 * (1 - pulse / 0.8) : 0;
         t.ring.scale.setScalar(pulse >= 0 ? 1 + pulse * 0.8 : 1);
         t.dots.geometry.setDrawRange(0, 0);
-        t.renderer.render(t.scene, t.camera);
+        t.render();
         // overlays (screen positions from the same camera)
         const p = toScreen(bw, ballPx);
         const label = hooks.label(), idle = hooks.idleText ? hooks.idleText() : null;
-        const txt = state === 'idle' ? (idle || '') : (label && state !== 'scored' ? label : '');
+        const txt = flow.state === 'idle' ? (idle || '') : (label && flow.state !== 'scored' ? label : '');
         t.label.textContent = txt; t.label.hidden = !txt;
-        if (txt) { t.label.style.left = (state === 'idle' ? W / 2 : p.x) + 'px'; t.label.style.top = (state === 'idle' ? H / 2 : p.y - ballRadiusPx() - 6) + 'px'; }
+        if (txt) { t.label.style.left = (flow.state === 'idle' ? W / 2 : p.x) + 'px'; t.label.style.top = (flow.state === 'idle' ? H / 2 : p.y - ballRadiusPx() - 6) + 'px'; }
         t.bannerEl.textContent = banner ? banner.text : ''; t.bannerEl.hidden = !banner;
         if (player && (meter.info.shown || meter.info.feedbackShown)) {      // the meter beside the player
             const c = player.boneWorld('hips', headScratch); c.y += 0.25;
@@ -1203,7 +617,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (!q.behind) meter.place(q.x + clamp(260 / d, 40, 140), q.y, W, H);
         }
         t.arc.hidden = true; t.arc.style.display = 'none';           // Phase 19: no Arc control (the timing decides)
-        const out = t.ball.visible && (state === 'fly' || state === 'scored') && (p.behind || p.x < 0 || p.x > W || p.y < 0 || p.y > H);
+        const out = t.ball.visible && (flow.state === 'fly' || flow.state === 'scored') && (p.behind || p.x < 0 || p.x > W || p.y < 0 || p.y > H);
         t.offEl.hidden = !out; offscreen = null;
         if (out) {
             let dx = p.x - W / 2, dy = p.y - H / 2;
@@ -1236,7 +650,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     function sampleFrame(ms) {
         if (!(ms > 0 && ms < 250) || frameCount < 3) return;
         frameMs.push(ms); if (frameMs.length > 120) frameMs.shift();
-        if (qualityPref !== 'auto' || autoLevel === 'low' || autoDowngraded || !(state === 'fly' || state === 'drag' || state === 'scored')) return;
+        if (qualityPref !== 'auto' || autoLevel === 'low' || autoDowngraded || !(flow.state === 'fly' || flow.state === 'drag' || flow.state === 'scored')) return;
         autoSamples.push(ms);
         if (autoSamples.length < AUTO_QUALITY.windowFrames) return;
         const slow = median(autoSamples) > AUTO_QUALITY.slowFrameMs; autoSamples = [];
@@ -1278,35 +692,19 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     function camMove(e) {
         if (!fv) return;
         const prev = camPtrs.get(e.pointerId), now = { x: e.clientX, y: e.clientY };
+        const input = { type: 'drag', fullscreen: fsCam, freeTouch, dx: now.x - prev.x, dy: now.y - prev.y };
         if (camPtrs.size >= 2) {
             const ids = [...camPtrs.keys()], other = camPtrs.get(ids[0] === e.pointerId ? ids[1] : ids[0]);
             const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(now.x - other.x, now.y - other.y);
-            const rect = three.canvas.getBoundingClientRect();
-            fv.pan((now.x - prev.x) / 2, (now.y - prev.y) / 2, rect.height, three.camera.fov);
-            fv.dolly((d1 - d0) * 0.02);
-        } else if (camGesture === 'pan') {
-            const rect = three.canvas.getBoundingClientRect();
-            fv.pan(now.x - prev.x, now.y - prev.y, rect.height, three.camera.fov);
-        } else fv.rotate(now.x - prev.x, now.y - prev.y);
+            input.pinch = d1 - d0;
+            input.height = three.canvas.getBoundingClientRect().height;
+            input.fov = three.camera.fov;
+        }
+        fv = stepCamera(fv, loco, input);
         camPtrs.set(e.pointerId, now);
         draw();
     }
-    let cancels = 0;
-    /* Phase 18 / 19: cancelling. Before the ball leaves the hands: Esc, a fullscreen exit, losing the focus, the page
-       hidden. Nothing is released, counted, said or scored; the body blends back to the dribble with the ball. */
-    function cancelShot(why) {
-        const at = attempt;
-        if (!at || at.fired || at.prank) return false;
-        endAttempt(); lockedStyle = null;
-        setState(hooks.canAim() ? 'aim' : 'idle'); paintStyle();
-        cancels++;
-        trace('shot cancelled (' + why + ')');
-        screen.toast('Shot cancelled');
-        hooks.status('Shot cancelled. Take your time.');
-        startLoop(); draw();
-        return true;
-    }
-    function escapeCancel() { if (attempt && !attempt.fired) cancelShot('escape'); }
+    function escapeCancel() { if (flow.attempt && !flow.attempt.fired) cancelShot('escape'); }
     function listen(target, type, fn, opts) { target.addEventListener(type, fn, { ...(opts || {}), signal: ac.signal }); listeners++; }
 
     function canvasListen(target, type, fn, opts) { target.addEventListener(type, fn, { ...(opts || {}), signal: cac.signal }); listeners++; canvasListeners++; }
@@ -1329,7 +727,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (mouse) {
                 if (e.button === 2 && fsCam && fv) {
                     e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-                    camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); camGesture = 'look'; trace('down right: camera look');
+                    camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); trace('down right: camera look');
                 } else if (e.button === 0) trace('left click: no shot (hold Space to shoot)');
                 return;
             }
@@ -1337,29 +735,25 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
                 e.preventDefault();
                 try { cv.setPointerCapture(e.pointerId); } catch (err) {}
                 camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-                camGesture = camPtrs.size >= 2 ? 'touch2' : 'look';
             }
         });
         listen(cv, 'pointermove', e => { if (camPtrs.has(e.pointerId)) { e.preventDefault(); camMove(e); } });
-        const camEnd = e => { if (camPtrs.delete(e.pointerId)) { camGesture = camPtrs.size ? 'look' : null; } };
+        const camEnd = e => { camPtrs.delete(e.pointerId); };
         listen(cv, 'pointerup', camEnd);
         listen(cv, 'pointercancel', camEnd);
         listen(cv, 'lostpointercapture', camEnd);
         listen(cv, 'contextmenu', e => { if (fsCam || freeTouch) e.preventDefault(); });   // right-drag looks (fullscreen camera)
         listen(cv, 'wheel', e => {
-            if (fsCam && fv) {                                          // Phase 18: eased zoom, Shift = height
-                e.preventDefault();
-                const d = e.deltaY || e.deltaX;                         // Shift+wheel arrives as a horizontal wheel on some systems
-                if (!d) return;
-                if (e.shiftKey) fv.climb((d < 0 ? 1 : -1) * FREE_VIEW.heightStep); else fv.zoom((d < 0 ? 1 : -1) * FREE_VIEW.wheelStep);
-                startLoop(); return;
-            }
-            if (freeTouch && fv) { e.preventDefault(); fv.dolly((e.deltaY < 0 ? 1 : -1) * FREE_VIEW.wheelStep); draw(); }
+            if (!fv || !(fsCam || freeTouch)) return;
+            e.preventDefault();
+            if (fsCam && !(e.deltaY || e.deltaX)) return;
+            fv = stepCamera(fv, loco, { type: 'wheel', fullscreen: fsCam, freeTouch,
+                                      deltaX: e.deltaX, deltaY: e.deltaY, shiftKey: e.shiftKey });
+            if (fsCam) startLoop(); else draw();
         }, { passive: false });
     }
     const MOVE_CODES = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd' };
-    const CAM_CODES = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyQ: 'q', KeyE: 'e' };
-    function clearKeys() { moveKeys.clear(); camKeys.clear(); if (fv) fv.halt(); }
+    function clearKeys() { moveKeys.clear(); camKeys.clear(); if (fv) fv = stepCamera(fv, loco, { type: 'halt' }); }
     function onKeyDown(e) {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!gameActive() || typing(e) || dialogOpen()) return;
@@ -1375,27 +769,27 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (e.key === 'Shift') { moveKeys.add('shift'); return; }
         const mk = MOVE_CODES[code] || (/^[wasd]$/.test(k) ? k : null);
         if (mk) { e.preventDefault(); if (!moveKeys.has(mk)) { moveKeys.add(mk); startLoop(); } return; }
-        const ck = CAM_CODES[code];
+        const ck = cameraKey(code, k);
+        if (ck === 'reset') { if (!e.repeat) toShooter(); return; }
         if (ck) {
             if (ck === 'up' || ck === 'down' || ck === 'left' || ck === 'right') e.preventDefault();   // the page never scrolls
             if (fsCam && !camKeys.has(ck)) { camKeys.add(ck); startLoop(); }
             return;
         }
-        if ((code === 'KeyG' || k === 'g') && !e.repeat) { if (styleOffered()) { setShotStyle(shotStyle === 'fadeaway' ? 'normal' : 'fadeaway'); screen.toast(shotStyle === 'fadeaway' ? 'Fadeaway on' : 'Fadeaway off', 900); } return; }
-        if ((code === 'KeyR' || k === 'r') && !e.repeat) { toShooter(); return; }
+        if ((code === 'KeyG' || k === 'g') && !e.repeat) { if (styleOffered()) { setShotStyle(flow.shotStyle === 'fadeaway' ? 'normal' : 'fadeaway'); screen.toast(flow.shotStyle === 'fadeaway' ? 'Fadeaway on' : 'Fadeaway off', 900); } return; }
     }
     function onKeyUp(e) {
         const code = e.code, k = (e.key || '').toLowerCase();
-        if (code === 'Space' || e.key === ' ') { if (attempt && !attempt.ev) { e.preventDefault(); releaseShot(e.timeStamp); } return; }
+        if (code === 'Space' || e.key === ' ') { if (flow.attempt && !flow.attempt.ev) { e.preventDefault(); releaseShot(e.timeStamp); } return; }
         if (e.key === 'Shift') { moveKeys.delete('shift'); return; }
         const mk = MOVE_CODES[code] || (/^[wasd]$/.test(k) ? k : null);
         if (mk) { moveKeys.delete(mk); return; }
-        const ck = CAM_CODES[code]; if (ck) camKeys.delete(ck);
+        const ck = cameraKey(code, k); if (ck) camKeys.delete(ck);
     }
     /** focus lost / page hidden: no key stays down; a shot not yet released is cancelled (never fired blind) */
     function focusLost(why) {
-        clearKeys(); camPtrs.clear(); camGesture = null; touch.reset();
-        if (attempt && !attempt.fired && !attempt.prank && !attempt.auto) cancelShot(why);
+        clearKeys(); camPtrs.clear(); touch.reset();
+        if (flow.attempt && !flow.attempt.fired && !flow.attempt.prank && !flow.attempt.auto) cancelShot(why);
     }
     function mount() {
         if (mounted) return;
@@ -1404,9 +798,9 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         catch (e) { screen.unmount(); throw e; }
         mounted = true; fatal = false; ac = new AbortController(); listeners = 0; canvasListeners = 0;
         if (canvas2d) canvas2d.style.display = 'none';
-        fsCam = false; freeTouch = false; spotDirty = true;
-        placePlayer(pos.spot, false);
-        fv = createFreeView(followPose()); camMode = 'follow'; lastFollow = { x: loco.x, z: loco.z };
+        fsCam = false; freeTouch = false;
+        flow.mountPlayer();
+        fv = stepCamera(null, loco, { type: 'reset' });
         paintCameraMode();
         stage.classList.add('court-3d');
         if (!stage.hasAttribute('tabindex')) stage.setAttribute('tabindex', '0');
@@ -1442,24 +836,16 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (!three) return;
         if (prankFx) { prankFx.dispose(); prankFx = null; }            // Phase 18: its pool lives in this scene
         const t = three; three = null;
-        t.scene.traverse(o => {
-            if (o.geometry) o.geometry.dispose();
-            const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
-            for (const m of mats) { if (m.map) m.map.dispose(); if (m.bumpMap) m.bumpMap.dispose(); m.dispose(); }
-            if (o.isInstancedMesh) o.dispose();
-        });
-        for (const x of t.tex.list) x.dispose();                                    // the unused floor grain too
-        t.renderer.renderLists.dispose();
-        t.renderer.dispose();
-        try { t.renderer.forceContextLoss(); } catch (e) {}
+        if (player) t.scene.remove(player.group);   // the rig outlives a quality rebuild
+        t.dispose();
         for (const el of [t.canvas, t.arc, t.chip, t.label, t.bannerEl, t.offEl]) if (el.parentNode) el.parentNode.removeChild(el);
     }
     function dispose() {
         if (!mounted) return;
         mounted = false; stopLoop();
-        clearKeys(); camPtrs.clear(); camGesture = null; freeTouch = false; screen.setFreeView(false);
+        clearKeys(); camPtrs.clear(); freeTouch = false; screen.setFreeView(false);
         endAttempt(); meter.hide(); meter.clearFeedback(); touch.setShown(false);
-        lc.resolveNow('cancelled'); currentRelease = -1;     // nothing of this court can report after it is gone
+        lc.resolveNow('cancelled'); flow.invalidateRelease();     // nothing of this court can report after it is gone
         if (cac) cac.abort(); cac = null; canvasListeners = 0;
         if (ac) ac.abort(); ac = null;                      // listeners first: the forced context loss must not report
         if (ro) ro.disconnect(); ro = null;
@@ -1471,7 +857,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (player) { player.dispose(); player = null; }
         abortPrank('closed'); roo.dispose(); if (prankFx) { prankFx.dispose(); prankFx = null; }
         if (shooterState !== 'error') shooterState = 'idle';
-        fv = null;
+        detachedMode = fv.mode; fv = null;
         screen.setCredit(null);
         screen.setLoading(null);
         screen.unmount();                                   // exits only a fullscreen it entered; page controls go back
@@ -1482,23 +868,23 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     /* ---------- test hook helpers (canvas px of the 3D canvas) ---------- */
     function testLayout() {
         const a = anchor();
-        return { W, H, R: ballRadiusPx(), S: a, K: NaN, maxPull: 0, positionId: pos.id, difficultyId, renderer: '3d', arcDeg: NaN, solvedArcDeg: solution().angleDeg };
+        return { W, H, R: ballRadiusPx(), S: a, K: NaN, maxPull: 0, positionId: flow.pos.id, difficultyId: flow.difficultyId, renderer: '3d', arcDeg: NaN, solvedArcDeg: solution().angleDeg };
     }
     /** a whole shot from the current place with a given timing (tests): press, advance, let go offsetMs from ideal */
     function debugShot(o = {}) {
         if (o.style) setShotStyle(o.style);
         const ok = pressShot(0, { from: 'debug', auto: o.auto === true });
-        if (!ok || !attempt) return null;
-        const at = attempt, plan = at.plan, step = o.dt || 1 / 60;
+        if (!ok || !flow.attempt) return null;
+        const at = flow.attempt, plan = at.plan, step = o.dt || 1 / 60;
         const tUp = o.overcharge ? Infinity : plan.tIdeal + (Number(o.offsetMs) || 0) / 1000;
         if (!at.auto && !at.prank) {
             let guard = 0;
-            while (attempt === at && !at.ev && guard++ < 2000) {
-                if (at.clock.t + step >= tUp) { update(Math.max(0, tUp - at.clock.t)); if (attempt === at && !at.ev) applyRelease(at, tUp, 'debug'); break; }
+            while (flow.attempt === at && !at.ev && guard++ < 2000) {
+                if (at.clock.t + step >= tUp) { update(Math.max(0, tUp - at.clock.t)); if (flow.attempt === at && !at.ev) applyRelease(at, tUp, 'debug'); break; }
                 update(step);
             }
         }
-        if (o.untilRelease !== false) { let guard = 0; while (attempt === at && !at.fired && guard++ < 2000) update(step); }
+        if (o.untilRelease !== false) { let guard = 0; while (flow.attempt === at && !at.fired && guard++ < 2000) update(step); }
         draw();
         return attemptInfo(at);
     }
@@ -1507,32 +893,30 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         return { id: at.id, anim: at.plan.anim, category: at.zone.category, zoneId: at.zone.zoneId, distance: at.zone.distance, gait: at.plan.gait,
                  windowMs: at.plan.windowMs, tIdeal: at.plan.tIdeal, tFill: at.plan.tFill, fade: at.plan.fade, turn: at.plan.turn,
                  ev: at.ev ? { ...at.ev } : null, fired: at.fired, firedAt: at.clock.firedAt, a: at.clock.a, t: at.clock.t, auto: at.auto,
-                 releaseId: at.releaseId, point: at.point, takeoff: at.takeoff, spot: at.spot, error: at.error, style: at.style, prank: at.prank };
+                 drive: at.plan.drive, contact: at.contact, releaseId: at.releaseId, point: at.point, takeoff: at.takeoff, spot: at.spot, error: at.error, style: at.style, prank: at.prank };
     }
     let lastAttempt = null;
-    const trackAttempt = () => { if (attempt) lastAttempt = attempt; };
+    const trackAttempt = () => { if (flow.attempt) lastAttempt = flow.attempt; };
 
     return {
         renderer: '3d', threeRevision: THREE.REVISION,
         mount, dispose, reset, autoThrow, layout,
-        get state() { return state; },
+        get state() { return flow.state; },
         get mounted() { return mounted; },
         get looping() { return raf !== 0; },
         get frames() { return frameCount; },
         get listeners() { return listeners; },
-        get releaseId() { return currentRelease; },
-        get position() { return pos; },
-        get shotPosition() { return shotPos; },
-        get difficulty() { return difficultyId; },
-        get aimCorrection() { return aimCorrection; },
+        get releaseId() { return flow.currentRelease; },
+        get position() { return flow.pos; },
+        get shotPosition() { return flow.shotPos; },
+        get difficulty() { return flow.difficultyId; },
+        get aimCorrection() { return flow.aimCorrection; },
         aimBar: null,
         aimNow() { return null; },
         get canvas() { return three ? three.canvas : null; },
         get arc() { return NaN; }, setArc() {},
         lifecycle: lc, preview,
-        setPosition(id) { const p = getPosition(id); if (!p || p === pos) return; pos = p; spotDirty = true; paintStyle(); if (moving) makeHoop(); if (state === 'idle' || state === 'aim' || state === 'drag' || state === 'windup') reset(); else placeMarks(); },
-        setDifficulty(id) { difficultyId = getDifficulty(id).id; draw(); },
-        setAimCorrection(on) { aimCorrection = on === true; draw(); },
+        setPosition: flow.setPosition, setDifficulty: flow.setDifficulty, setAimCorrection: flow.setAimCorrection,
         /** Phase 18 / 19: "Show Shot Power Meter" (the timing and the shot are the same either way) */
         setPowerMeter(on) { meter.setEnabled(on !== false); draw(); },
         get powerMeterShown() { return meter.enabled; },
@@ -1551,8 +935,8 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             const s = player;
             const out = { state: shooterState, error: shooterError, url: shooterUrl || SHOOTER_URL, bytes: shooterBytes, loads: shooterLoads,
                           inScene: !!(s && three && s.group.parent === three.scene), visible: !!(s && s.group.visible),
-                          credit: !!(screen.creditEl && !screen.creditEl.hidden), category: shotPos.category,
-                          style: { chosen: shotStyle, locked: lockedStyle, offered: styleOffered() } };
+                          credit: !!(screen.creditEl && !screen.creditEl.hidden), category: flow.shotPos.category,
+                          style: { chosen: flow.shotStyle, locked: flow.lockedStyle, offered: styleOffered() } };
             if (s) {
                 const p = n => { const v = s.boneWorld(n); return v ? { x: v.x, y: v.y, z: v.z } : null; };
                 const b = ballWorld();
@@ -1567,14 +951,19 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         /** Phase 19: the player (locomotion, rig state) */
         playerInfo() {
             return { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, velocity: loco.velocity, gait: loco.state,
-                     state: attempt ? (player ? player.state : shotState(attempt.plan, attempt.clock.a)) : (player ? player.state : loco.state),
-                     keys: [...moveKeys], hasBall: attempt ? !attempt.fired : holds(), rig: !!player,
-                     ballReturning: !!ret, ready: state === 'aim' && !ret && !attempt && !prank && !hooks.ballInNet() };
+                     state: flow.attempt ? (player ? player.state : shotState(flow.attempt.plan, flow.attempt.clock.a)) : (player ? player.state : loco.state),
+                     keys: [...moveKeys], hasBall: flow.attempt ? !flow.attempt.fired : holds(), rig: !!player,
+                     ballReturning: !!flow.ret, ready: flow.state === 'aim' && !flow.ret && !flow.attempt && !prank && !hooks.ballInNet() };
         },
-        placePlayer(x, z, h) { loco.place({ x, z }, h); const d = { x: loco.x - lastFollow.x, z: loco.z - lastFollow.z }; if (fv && camMode === 'follow') fv.translate(d.x, 0, d.z); lastFollow = { x: loco.x, z: loco.z }; draw(); startLoop(); return { x: loco.x, z: loco.z }; },
+        placePlayer(x, z, h) {
+            loco.place({ x, z }, h);
+            if (fv) fv = stepCamera(fv, loco, { type: 'place' });
+            draw(); startLoop();
+            return { x: loco.x, z: loco.z };
+        },
         /** tests: hold movement keys / the stick as if pressed ({x, y} or a Set-like list) */
         setMoveKeys(list) { moveKeys.clear(); for (const k of list || []) moveKeys.add(k); startLoop(); },
-        get attempt() { trackAttempt(); return attemptInfo(attempt); },
+        get attempt() { trackAttempt(); return attemptInfo(flow.attempt); },
         get lastAttempt() { trackAttempt(); return attemptInfo(lastAttempt); },
         pressShot: (stamp, o) => { const r = pressShot(Number.isFinite(stamp) ? stamp : performance.now(), o); trackAttempt(); return r; },
         releaseShot: stamp => releaseShot(Number.isFinite(stamp) ? stamp : performance.now()),
@@ -1606,32 +995,27 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         resetFrameStats() { frameMs.length = 0; },
         celebrate() { if (!hooks.reduced()) pulse = 0; startLoop(); },
         setMovingHoop, instantShot,
-        get moving() { return moving !== null; },
+        get moving() { return flow.moving !== null; },
         hoopInfo() {
-            const o = moving ? moving.offsetAt(hoopNow(), { x: 0, z: 0 }) : { x: 0, z: 0 };
+            const o = flow.moving ? flow.moving.offsetAt(hoopNow(), { x: 0, z: 0 }) : { x: 0, z: 0 };
             const rim = world.colliders.find(c => c.id === 'rim'), board = world.colliders.find(c => c.id === 'backboard');
-            return { moving: !!moving, time: hoopNow(), offset: o, flying: !!flightTrack, drawnOffset: three ? { x: three.hoop.position.x, z: three.hoop.position.z } : null,
+            return { moving: !!flow.moving, time: hoopNow(), offset: o, flying: !!flow.flightTrack, drawnOffset: three ? { x: three.hoop.position.x, z: three.hoop.position.z } : null,
                      rimCentre: { x: rim.centre.x, z: rim.centre.z }, rimVelocity: { x: rim.velocity.x, z: rim.velocity.z },
                      boardMinX: board.min.x, netCentre: { x: net3d.centre.x, z: net3d.centre.z } };
         },
         movingSolutions() {
             const here = positionHere('normal');              // what shootVelocity would shoot from right now
             const fixed = solveFrom(here.point, here.position).velocity, fixedArrival = rimPlaneTime(here.point, fixed, world.params, releaseSpin);
-            if (!moving) return { fixed, fixedArrival, moving: null, t0: hoopTime };
-            const m = solveMovingShot(here.point, here.position, hoopTrack(moving, hoopTime), world.params, releaseSpin);
-            return { fixed, fixedArrival, moving: m ? m.velocity : null, offset: m ? m.offset : null, t0: hoopTime, period: moving.period, amplitude: moving.amplitude };
+            if (!flow.moving) return { fixed, fixedArrival, moving: null, t0: flow.hoopTime };
+            const m = solveMovingShot(here.point, here.position, hoopTrack(flow.moving, flow.hoopTime), world.params, releaseSpin);
+            return { fixed, fixedArrival, moving: m ? m.velocity : null, offset: m ? m.offset : null, t0: flow.hoopTime, period: flow.moving.period, amplitude: flow.moving.amplitude };
         },
-        /** tests: shoot this velocity from where the player stands (no motion) */
-        shootVelocity(v) {
-            if (state !== 'aim' || !hooks.canAim() || hooks.reduced() || attempt) return 0;
-            const here = positionHere('normal'); shotPos = here.position; release = here.point;
-            return shoot(v, { auto: false, assistUsed: false }, release);
-        },
+        shootVelocity: flow.shootVelocity,
         get banner() { return banner ? banner.text : null; },
         pop() { pop = 0; startLoop(); },
         redraw: draw,
         ball: ballPx,
-        anchor: () => { if (three && W) { draw(); } return state === 'aim' || state === 'idle' || state === 'drag' || state === 'windup' ? anchor() : { x: ballPx.x, y: ballPx.y }; },
+        anchor: () => { if (three && W) { draw(); } return flow.state === 'aim' || flow.state === 'idle' || flow.state === 'drag' || flow.state === 'windup' ? anchor() : { x: ballPx.x, y: ballPx.y }; },
         auto: () => { const here = positionHere('normal'); const v = makeFrom(here.point, here.position); return { vx: v.x, vy: v.y, vz: v.z }; },
         testLayout,
         trial() { return false; },
@@ -1643,7 +1027,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             drawnBall() { const b = ballWorld(); return { x: b.x, y: b.y, z: b.z }; },
             /** Phase 19: a whole timed shot ({ offsetMs, style, auto, overcharge, untilRelease }) */
             shot(o) { const r = debugShot(o); trackAttempt(); return r; },
-            autoSample(ms, n) { const s = state; for (let i = 0; i < (n || 1); i++) { if (s === 'fly' || s === 'drag' || s === 'scored') sampleFrame(ms); } if (pendingRebuild && !inFrame) { pendingRebuild = false; rebuildScene(); } return { autoLevel, autoDowngraded }; }
+            autoSample(ms, n) { const s = flow.state; for (let i = 0; i < (n || 1); i++) { if (s === 'fly' || s === 'drag' || s === 'scored') sampleFrame(ms); } if (pendingRebuild && !inFrame) { pendingRebuild = false; rebuildScene(); } return { autoLevel, autoDowngraded }; }
         },
         /** dry run of a launch from where the player stands (fresh world, fixed hoop): result and contacts */
         probeLaunch(v) {
@@ -1666,22 +1050,22 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             for (let i = 0; i < 400 && !res; i++) t.frame(1 / 50);
             return { made: !!(res && res.made), kind: res && res.kind, contacts: cs };
         },
-        get freeView() { return fv ? { eye: fv.eye, yaw: fv.yaw, pitch: fv.pitch, mode: camMode } : null; },
+        get freeView() { return fv ? { eye: { ...fv.eye }, yaw: fv.yaw, pitch: fv.pitch, mode: fv.mode } : null; },
         setFreeView(onOff) { setFreeView(onOff); },
         setShotStyle(st) { setShotStyle(st); },
-        get shotStyle() { return { chosen: shotStyle, locked: lockedStyle, offered: styleOffered() }; },
+        get shotStyle() { return { chosen: flow.shotStyle, locked: flow.lockedStyle, offered: styleOffered() }; },
         get prank() { return prank ? { id: prank.id, t: prank.t, from: prank.from, phase: prankPhase(prank.t, prank.rooFor).phase, burst: prank.burst,
                                         roo: roo.visible, audio: prank.audio, rooFor: prank.rooFor } : null; },
         get prankStats() { return { count: pranks, fxActive: !!(prankFx && prankFx.active), rooVisible: roo.visible, bubble: roo.bubble.textContent }; },
-        get cameraMode() { return { fullscreen: fsCam, freeView: fsCam || freeTouch, by: fvBy, keys: [...camKeys], moving: !!(fv && fv.moving), touch: touchy(), mode: camMode }; },
-        get cancels() { return cancels; },
+        get cameraMode() { return { fullscreen: fsCam, freeView: fsCam || freeTouch, by: fvBy, keys: [...camKeys], moving: !!(fv && fv.moving), touch: touchy(), mode: fv ? fv.mode : detachedMode }; },
+        get cancels() { return flow.cancels; },
         cancelShot(why) { return cancelShot(why || 'api'); },
-        get windup() { const at = attempt; return at ? { id: at.id, t: at.clock.t, fired: at.fired, releaseTime: at.plan.release, tFire: at.clock.firedAt, releaseId: at.releaseId, point: at.point } : null; },
-        setFreeViewPose(eye, target) { if (!fv) return false; fv.set({ eye, target }); camMode = 'free'; draw(); startLoop(); return true; },
+        get windup() { const at = flow.attempt; return at ? { id: at.id, t: at.clock.t, fired: at.fired, releaseTime: at.plan.release, tFire: at.clock.firedAt, releaseId: at.releaseId, point: at.point } : null; },
+        setFreeViewPose(eye, target) { if (!fv) return false; fv = stepCamera(fv, loco, { type: 'pose', eye, target }); draw(); startLoop(); return true; },
         toShooter() { toShooter(); },
         refreshHint() { paintHint(); paintDebug(); },
         get inputLog() { return inputLog.slice(); },
-        view: () => (fv ? { eye: fv.eye, target: fv.target(10), fovDeg: CAMERA3D.fov } : null),
+        view: () => (fv ? { eye: { ...fv.eye }, target: { ...fv.target }, fovDeg: fv.fovDeg } : null),
         get touchControls() { return { shown: touch.shown, axis: { ...touch.axis }, pressed: touch.pressed }; },
         sceneInfo() {
             if (!three) return null;
@@ -1707,7 +1091,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
                             lowest: (() => { let m = Infinity; const X = three.netSim.positions; for (let i = 1; i < X.length; i += 3) m = Math.min(m, X[i]); return m; })() },
                      rimTilt: wobble.tilt, shadows: three.renderer.shadowMap.enabled, shadowMap: three.q.shadowMap,
                      ballMap: three.tex.ball.image ? [three.tex.ball.image.width, three.tex.ball.image.height] : null, ballBump: !!three.tex.ballBump,
-                     viewEye: fv ? fv.eye : null, freeView: fsCam || freeTouch, player: { x: loco.x, z: loco.z },
+                     viewEye: fv ? { ...fv.eye } : null, freeView: fsCam || freeTouch, player: { x: loco.x, z: loco.z },
                      W, H };
         }
     };
