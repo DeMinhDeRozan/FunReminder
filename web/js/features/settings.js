@@ -171,6 +171,7 @@ export function renderSettingsPanel(body) {
             toggle('Sound effects and ambience', P('sound.enabled'), set('sound.enabled'), 'Task, focus and achievement sounds. Reminder alarms are separate.'),
             field('Volume', slider(P('sound.volume'), set('sound.volume'), 'Volume')),
             toggle('Effects', P('sound.effects'), set('sound.effects')),
+            toggle('Commentary', P('sound.commentary'), set('sound.commentary'), 'Basketball: the voice that calls your makes and misses. Off keeps the ball sounds.'),
             h('div', { class: 'fr-grid2' },
                 field('Ambient', select([['off', 'Off'], ['auto', 'Match the scene'], ...Object.entries(AMBIENTS)], P('sound.ambient'), set('sound.ambient'))),
                 field('Ambient volume', slider(P('sound.ambientVolume'), set('sound.ambientVolume'), 'Ambient volume'))),

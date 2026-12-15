@@ -1,0 +1,705 @@
+{
+ "version": 1,
+ "generatedBy": "tools/analyze_audio.py",
+ "analysis": {
+  "hop_s": 0.0025,
+  "window_s": 0.01,
+  "rise_db": 9.0,
+  "lookback_s": 0.04,
+  "min_frac": 0.04,
+  "min_gap_s": 0.06
+ },
+ "files": [
+  {
+   "id": "ball_swish",
+   "file": "sfx/ball_swish.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 2.2059,
+   "bytes": 171507,
+   "start": 1.1893,
+   "end": null
+  },
+  {
+   "id": "bounce",
+   "file": "sfx/bounce.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 5.5031,
+   "bytes": 153674,
+   "start": 0.5632,
+   "end": 1.4766
+  },
+  {
+   "id": "hit_board_and_net_then_bounce",
+   "file": "sfx/hit_board_and_net_then_bounce.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 6.1068,
+   "bytes": 197413,
+   "anchors": {
+    "board": 0.4689,
+    "net": 1.2272,
+    "floor": 2.0828
+   },
+   "onsets": [
+    {
+     "t": 0.4689,
+     "strength": 129.62,
+     "level": 0.431
+    },
+    {
+     "t": 1.2272,
+     "strength": 40.38,
+     "level": 1.0
+    },
+    {
+     "t": 2.0828,
+     "strength": 18.89,
+     "level": 0.049
+    }
+   ],
+   "start": 0.4609
+  },
+  {
+   "id": "hit_board_and_rim",
+   "file": "sfx/hit_board_and_rim.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 6.4087,
+   "bytes": 103790,
+   "anchors": {
+    "board": 0.459,
+    "rim": 0.6336
+   },
+   "onsets": [
+    {
+     "t": 0.459,
+     "strength": 130.07,
+     "level": 0.995
+    },
+    {
+     "t": 0.6336,
+     "strength": 14.63,
+     "level": 1.0
+    },
+    {
+     "t": 0.8181,
+     "strength": 15.22,
+     "level": 0.89
+    },
+    {
+     "t": 1.1599,
+     "strength": 17.95,
+     "level": 0.381
+    }
+   ],
+   "start": 0.451
+  },
+  {
+   "id": "hit_rim_and_net",
+   "file": "sfx/hit_rim_and_net.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 6.1301,
+   "bytes": 198249,
+   "anchors": {
+    "rim": 0.4764,
+    "net": 0.7433
+   },
+   "anchorMethod": "secondary",
+   "secondaryOnsets": [
+    {
+     "t": 0.6311,
+     "strength": 7.24,
+     "level": 0.57,
+     "method": "secondary"
+    },
+    {
+     "t": 0.641,
+     "strength": 6.17,
+     "level": 0.505,
+     "method": "secondary"
+    },
+    {
+     "t": 0.651,
+     "strength": 5.28,
+     "level": 0.455,
+     "method": "secondary"
+    },
+    {
+     "t": 0.671,
+     "strength": 8.1,
+     "level": 0.556,
+     "method": "secondary"
+    },
+    {
+     "t": 0.676,
+     "strength": 7.98,
+     "level": 0.548,
+     "method": "secondary"
+    },
+    {
+     "t": 0.6785,
+     "strength": 8.99,
+     "level": 0.616,
+     "method": "secondary"
+    },
+    {
+     "t": 0.6834,
+     "strength": 7.09,
+     "level": 0.495,
+     "method": "secondary"
+    },
+    {
+     "t": 0.6859,
+     "strength": 6.9,
+     "level": 0.484,
+     "method": "secondary"
+    },
+    {
+     "t": 0.7333,
+     "strength": 6.54,
+     "level": 0.749,
+     "method": "secondary"
+    },
+    {
+     "t": 0.7433,
+     "strength": 7.2,
+     "level": 0.808,
+     "method": "secondary"
+    }
+   ],
+   "onsets": [
+    {
+     "t": 0.4764,
+     "strength": 86.4,
+     "level": 0.863
+    }
+   ],
+   "start": 0.4684
+  },
+  {
+   "id": "hitting_rim",
+   "file": "sfx/hitting_rim.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 0.743,
+   "bytes": 39183,
+   "start": 0.1317,
+   "end": null
+  },
+  {
+   "id": "ball_hit_backboard",
+   "file": "sfx/ball_hit_backboard.mp3",
+   "bus": "sfx",
+   "enabled": true,
+   "duration": 4,
+   "bytes": 65338,
+   "start": 0.4036,
+   "end": null
+  },
+  {
+   "id": "any_point",
+   "file": "commentary/any_point.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 0.96,
+   "bytes": 84716
+  },
+  {
+   "id": "when_throw_any",
+   "file": "commentary/when_throw_any.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.12,
+   "bytes": 98828
+  },
+  {
+   "id": "when_throw_three_1",
+   "file": "commentary/when_throw_three_1.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.92,
+   "bytes": 169388
+  },
+  {
+   "id": "when throw_three_2",
+   "file": "commentary/when throw_three_2.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.68,
+   "bytes": 148220
+  },
+  {
+   "id": "when_throw_three_or_logo",
+   "file": "commentary/when_throw_three_or_logo.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.2,
+   "bytes": 105884
+  },
+  {
+   "id": "when_throw_logo",
+   "file": "commentary/when_throw_logo.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.6,
+   "bytes": 141164
+  },
+  {
+   "id": "when_full_court",
+   "file": "commentary/when_full_court.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.08,
+   "bytes": 183500
+  },
+  {
+   "id": "go_after_a_3_or_2",
+   "file": "commentary/go_after_a_3_or_2.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 4.16,
+   "bytes": 366956
+  },
+  {
+   "id": "go_after_a_3_or_logo_or_full_court",
+   "file": "commentary/go_after_a_3_or_logo_or_full_court.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.44,
+   "bytes": 303452
+  },
+  {
+   "id": "go_after_any_point_if_score",
+   "file": "commentary/go_after_any_point_if_score.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.56,
+   "bytes": 225836
+  },
+  {
+   "id": "go_after_logo_or_fulcourt",
+   "file": "commentary/go_after_logo_or_fulcourt.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.72,
+   "bytes": 239948
+  },
+  {
+   "id": "three_throw",
+   "file": "commentary/three_throw.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.28,
+   "bytes": 112940
+  },
+  {
+   "id": "2_point",
+   "file": "commentary/2_point.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.68,
+   "bytes": 148220
+  },
+  {
+   "id": "3_point",
+   "file": "commentary/3_point.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.32,
+   "bytes": 204668
+  },
+  {
+   "id": "logo",
+   "file": "commentary/logo.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.28,
+   "bytes": 289340
+  },
+  {
+   "id": "fullcourt",
+   "file": "commentary/fullcourt.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.6,
+   "bytes": 317564
+  },
+  {
+   "id": "air_ball",
+   "file": "commentary/air_ball.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.92,
+   "bytes": 345788
+  },
+  {
+   "id": "failed_shot",
+   "file": "commentary/failed_shot.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 1.84,
+   "bytes": 162332
+  },
+  {
+   "id": "failed_shot_CJ",
+   "file": "commentary/failed_shot_CJ.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 4.5453,
+   "bytes": 400974
+  },
+  {
+   "id": "failed_shot_big_smoke",
+   "file": "commentary/failed_shot_big_smoke.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.3437,
+   "bytes": 294990
+  },
+  {
+   "id": "failed_shot__big_smoke_2",
+   "file": "commentary/failed_shot__big_smoke_2.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.351,
+   "bytes": 207438
+  },
+  {
+   "id": "failed_shot_joke_1",
+   "file": "commentary/failed_shot_joke_1.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 4,
+   "bytes": 352844
+  },
+  {
+   "id": "failed_shot_joke_2",
+   "file": "commentary/failed_shot_joke_2.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.52,
+   "bytes": 310508
+  }
+ ],
+ "pools": {
+  "failed_shot": [
+   "failed_shot",
+   "failed_shot_CJ",
+   "failed_shot_big_smoke",
+   "failed_shot__big_smoke_2",
+   "failed_shot_joke_1",
+   "failed_shot_joke_2"
+  ]
+ },
+ "commentary": {
+  "categories": [
+   "free_throw",
+   "two",
+   "three",
+   "logo",
+   "full_court"
+  ],
+  "priority": {
+   "full_court": 4,
+   "logo": 4,
+   "three": 3,
+   "free_throw": 2,
+   "two": 2,
+   "air_ball": 1,
+   "miss": 0,
+   "release": -1
+  },
+  "lines": [
+   {
+    "id": "any_point",
+    "trigger": "release",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "any_point"
+   },
+   {
+    "id": "when_throw_any",
+    "trigger": "release",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "when_throw_any"
+   },
+   {
+    "id": "when_throw_three_1",
+    "trigger": "release",
+    "categories": [
+     "three"
+    ],
+    "delay": "now",
+    "group": "when_throw_three",
+    "version": 1
+   },
+   {
+    "id": "when throw_three_2",
+    "trigger": "release",
+    "categories": [
+     "three"
+    ],
+    "delay": "now",
+    "group": "when_throw_three",
+    "version": 2
+   },
+   {
+    "id": "when_throw_three_or_logo",
+    "trigger": "release",
+    "categories": [
+     "three",
+     "logo"
+    ],
+    "delay": "now",
+    "group": "when_throw_three_or_logo"
+   },
+   {
+    "id": "when_throw_logo",
+    "trigger": "release",
+    "categories": [
+     "logo"
+    ],
+    "delay": "now",
+    "group": "when_throw_logo"
+   },
+   {
+    "id": "when_full_court",
+    "trigger": "release",
+    "categories": [
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "when_full_court"
+   },
+   {
+    "id": "go_after_a_3_or_2",
+    "trigger": "score",
+    "categories": [
+     "three",
+     "two"
+    ],
+    "delay": "now",
+    "group": "go_after_a_3_or_2"
+   },
+   {
+    "id": "go_after_a_3_or_logo_or_full_court",
+    "trigger": "score",
+    "categories": [
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "go_after_a_3_or_logo_or_full_court"
+   },
+   {
+    "id": "go_after_any_point_if_score",
+    "trigger": "score",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "go_after_any_point_if_score"
+   },
+   {
+    "id": "go_after_logo_or_fulcourt",
+    "trigger": "score",
+    "categories": [
+     "logo",
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "go_after_logo_or_fulcourt"
+   },
+   {
+    "id": "three_throw",
+    "trigger": "score",
+    "categories": [
+     "free_throw"
+    ],
+    "delay": "late",
+    "group": "three_throw"
+   },
+   {
+    "id": "2_point",
+    "trigger": "score",
+    "categories": [
+     "two"
+    ],
+    "delay": "late",
+    "group": "2_point"
+   },
+   {
+    "id": "3_point",
+    "trigger": "score",
+    "categories": [
+     "three"
+    ],
+    "delay": "late",
+    "group": "3_point"
+   },
+   {
+    "id": "logo",
+    "trigger": "score",
+    "categories": [
+     "logo"
+    ],
+    "delay": "late",
+    "group": "logo"
+   },
+   {
+    "id": "fullcourt",
+    "trigger": "score",
+    "categories": [
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "fullcourt"
+   },
+   {
+    "id": "air_ball",
+    "trigger": "air_ball",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "air_ball"
+   },
+   {
+    "id": "failed_shot",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "failed_shot"
+   },
+   {
+    "id": "failed_shot_CJ",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "failed_shot_CJ"
+   },
+   {
+    "id": "failed_shot_big_smoke",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "failed_shot_big_smoke",
+    "version": 1
+   },
+   {
+    "id": "failed_shot__big_smoke_2",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "failed_shot_big_smoke",
+    "version": 2
+   },
+   {
+    "id": "failed_shot_joke_1",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "failed_shot_joke",
+    "version": 1
+   },
+   {
+    "id": "failed_shot_joke_2",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "failed_shot_joke",
+    "version": 2
+   }
+  ],
+  "versions": {
+   "when_throw_three": [
+    "when_throw_three_1",
+    "when throw_three_2"
+   ],
+   "failed_shot_big_smoke": [
+    "failed_shot_big_smoke",
+    "failed_shot__big_smoke_2"
+   ],
+   "failed_shot_joke": [
+    "failed_shot_joke_1",
+    "failed_shot_joke_2"
+   ]
+  }
+ },
+ "combined": {
+  "hit_board_and_net_then_bounce": [
+   "board",
+   "net",
+   "floor"
+  ],
+  "hit_board_and_rim": [
+   "board",
+   "rim"
+  ],
+  "hit_rim_and_net": [
+   "rim",
+   "net"
+  ]
+ }
+}

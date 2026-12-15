@@ -50,6 +50,7 @@ export const DEFAULT_PREFS = {
     'sound.enabled': true,                // master switch for the new sounds (sfx + ambient)
     'sound.volume': 0.7,                  // 0..1
     'sound.effects': true,
+    'sound.commentary': true,             // basketball court voice lines (effects keep playing when this is off)
     'sound.ambient': 'off',               // off | auto | ocean | wind | rain | meadow | crickets | brown
     'sound.ambientVolume': 0.35,
     'sound.alarmVolume': 0.8,             // cloud reminder alarm (existing player)
@@ -69,6 +70,7 @@ export const DEFAULT_PREFS = {
     'ui.hideClock': false,                // Hide mode keeps the clock face (false = hide everything)
     // misc
     'onboarded': false,
+    'tour.seen': false,                   // the guided tour ran, was skipped, or was offered once (features/tour.js)
     'lastSeenAt': 0
 };
 

@@ -39,6 +39,16 @@ function unlock() {
 }
 ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, unlock, { once: false, passive: true, capture: true }));
 
+/** Phase 11: the shared output for sample players (the basketball court): this context and its master gain
+ *  (Settings > Sound on/off + volume). null until the first user gesture unlocked audio. */
+export function audioOutput() {
+    if (!unlocked) return null;
+    const c = ensure();
+    if (!c) return null;
+    if (c.state === 'suspended') c.resume().catch(() => {});
+    return { ctx: c, master };
+}
+
 /* ---------- synth building blocks ---------- */
 function tone(type, f0, f1, t, dur, peak, attack = 0.005, bus = sfxBus) {
     const o = ctx.createOscillator(), g = ctx.createGain();

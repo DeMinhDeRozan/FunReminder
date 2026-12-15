@@ -1,9 +1,40 @@
 private/
-CLAUDE.md
-NOTES.md
 docs/
-ENTRA_SETUP.md
 FunReminder.json
-PROJECT_PLAN.md
 web/*.bak
+# FunReminder resource importer (tools/resource_importer)
+.resource-trash/
+resource-inbox/
+tools/resource_importer/.staging/
+
+# --- Markdown: only README.md files are part of the repo ---
+# Every other .md (NOTES, PROJECT_PLAN, *_PROGRESS, CLAUDE.md, AGENTS.md, briefs, checklists, AI conversations,
+# hand-overs, design notes ...) is a local working file.
+*.md
+!README.md
+
+# --- AI / personal working files (not part of the product) ---
+.claude/
+.codex/
+.gemini/
 .tmp-claude/
+asset/claude-ai-icon.svg
+*.bak
+*.importer-new
+*-lab/
+*_lab/
+*.zip
+__pycache__/
+*.py[cod]
+
+# --- local-only tools and design sources (not part of the product) ---
+# Resource importer launcher (Windows, runs only on this laptop; use: python tools\resource_importer\server.py)
+*.bat
+# design/basketball: only the source the current build uses is committed (tools/basketball/shots.json):
+# shooter_v8.glb -> tools/build_fadeaway_v9.py -> web/assets/models/basketball/shooter.glb.
+# The .blend files, the old versions, MP4s and HTML previews stay on this laptop.
+design/basketball/*
+!design/basketball/shooter_v8.glb
+
+# Phase 19: headless screenshots of tools/test_phase19.py (local evidence only)
+tools/basketball/preview/phase19-shots/

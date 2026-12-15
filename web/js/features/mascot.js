@@ -37,6 +37,7 @@ function play(id, opts = {}) {
     if (typeof window.playCameo !== 'function') return false;
     if (window.FRCameos && FRCameos.isBusy && FRCameos.isBusy()) return false;
     if (document.hidden) return false;
+    if (document.body.classList.contains('fr-tour-on')) return false;   // never over the guided tour
     lastAt = Date.now();
     return window.playCameo(id, opts);
 }

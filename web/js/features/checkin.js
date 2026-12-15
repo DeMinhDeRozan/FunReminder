@@ -33,7 +33,7 @@ export function blockedReason(now = Date.now()) {
     if (typeof window.playCameo !== 'function') return 'no-cameo';
     if (window.FRCameos && FRCameos.isBusy && FRCameos.isBusy()) return 'busy';
     if (b.contains('fr-sheet-open') || document.querySelector('.fr-pop, dialog[open]')) return 'panel';
-    if (b.contains('fr-cm-on') || b.contains('fr-focus-on') || b.contains('fr-hide-on')) return 'mode';
+    if (b.contains('fr-cm-on') || b.contains('fr-focus-on') || b.contains('fr-hide-on') || b.contains('fr-tour-on')) return 'mode';
     if (now - lastKey < QUIET_AFTER_KEY_MS) return 'typing';
     const a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return 'typing';

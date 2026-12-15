@@ -56,6 +56,9 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 def serve():
     h = functools.partial(Quiet, directory=ROOT)
+    # Chrome opens dozens of module requests at once; the stdlib default listen backlog (5) makes Windows
+    # refuse some of them (ERR_CONNECTION_REFUSED), main.js never runs and boot() times out on body.fr-ready.
+    http.server.ThreadingHTTPServer.request_queue_size = 128
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

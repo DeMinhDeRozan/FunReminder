@@ -1069,3 +1069,36 @@ body.fr-no-sec .fr-cf-tube.small { display: none; }
 .fr-cf-frame-ampm:empty { display: none; }
 .fr-cf-ampm-t { fill: var(--brass); stroke: none; opacity: .8; font-family: var(--body); font-weight: 600; letter-spacing: .1em; }
 .fr-cf-lab.small { opacity: .55; }
+
+
+/* ================================================================ first-look coach marks (features/tour.js, 2026-12-10)
+   One SVG does the whole sheet: a dark layer with a soft, lighter pool round each mark (blurred mask)
+   and a clear hole for its control, a thin ring on the hole, and a hand-drawn curved arrow per mark. */
+.fr-coach { position: fixed; inset: 0; z-index: 9996; animation: frCoachFade .25s var(--ease-out) both; }
+.fr-coach.out { opacity: 0; transition: opacity .2s; }
+@keyframes frCoachFade { from { opacity: 0; } }
+.fr-coach-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fr-coach-dim { fill: rgba(3, 10, 11, .8); }
+.fr-coach-pool { fill: rgba(243, 236, 216, .085); }
+.fr-coach-ring { fill: none; stroke: rgba(243, 236, 216, .5); stroke-width: 1.5; }
+.fr-coach-arrow {
+    fill: none; stroke: #F3ECD8; stroke-width: 2.4; stroke-linecap: round;
+    stroke-dasharray: var(--len); stroke-dashoffset: var(--len); opacity: 0;
+    animation: frCoachDraw .6s var(--ease-out) forwards; animation-delay: calc(.2s + var(--i, 0) * .12s);
+}
+@keyframes frCoachDraw { 0% { opacity: 1; } 100% { opacity: 1; stroke-dashoffset: 0; } }
+.fr-coach-note {
+    position: absolute; max-width: 250px; display: flex; flex-direction: column; gap: 9px;
+    opacity: 0; animation: frCoachIn .3s var(--ease-out) forwards;
+}
+@keyframes frCoachIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.fr-coach-label { color: #F3ECD8; font: 700 15.5px/1.3 var(--body); letter-spacing: .005em; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+.fr-coach-ctrl { display: flex; align-items: center; gap: 10px; }
+.fr-coach-count { font: 700 11px/1 var(--display); letter-spacing: .12em; color: rgba(243, 236, 216, .55); font-variant-numeric: tabular-nums; }
+.fr-coach-skip, .fr-coach-next { cursor: pointer; font: 600 12.5px/1 var(--body); border-radius: 999px; }
+.fr-coach-skip { background: none; border: 0; padding: 6px 2px; color: rgba(243, 236, 216, .6); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(243, 236, 216, .3); }
+.fr-coach-skip:hover { color: #F3ECD8; }
+.fr-coach-next { margin-left: auto; height: 30px; padding: 0 16px; color: var(--brass-ink); background: var(--brass); border: 1px solid var(--brass-hi); box-shadow: 0 2px 10px -2px rgba(217, 164, 65, .5); }
+.fr-coach-next:hover { background: var(--brass-hi); }
+.fr-coach-skip:focus-visible, .fr-coach-next:focus-visible { outline: 2px solid #F3ECD8; outline-offset: 2px; }
+.fr-coach.still, .fr-coach.still .fr-coach-note, .fr-coach.still .fr-coach-arrow { animation: none; opacity: 1; stroke-dashoffset: 0; }

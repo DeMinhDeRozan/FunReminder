@@ -6,12 +6,38 @@
  *    The reminder API, Cognito and every other cross-origin request are NOT touched,
  *    so private API responses are never stored here.
  */
-const VERSION = 'fr-v2.9.0';
+const VERSION = 'fr-v2.14.0';
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const ICON = 'icons/icon-192.png';
 
+// Basketball (Classic + shared core): the whole static import graph of js/basketball/classic/hoopMode.js,
+// so the court works offline and one version's modules are never mixed with another's.
+// The Immersive (3D) modules and vendored Three.js are deliberately NOT here: they load only when the
+// player picks Immersive, and are then cached at runtime like any other static file.
+// Phase 12: the court model (assets/models/basketball/court.glb, ~3.4 MB) is neither precached nor kept at
+// runtime: .glb is not in the static-file pattern below, so only the browser's HTTP cache holds it, and only
+// once a player has picked Immersive. Chat and Classic never request it. Phase 13/14: the same for the shooter
+// (assets/models/basketball/shooter.glb?v=N, ~2 MB, the clips of tools/basketball/shots.json), fetched once when the
+// 3D court opens; N is the manifest's asset.urlVersion, so a cached older shooter is never reused.
+// Phase 11: the court's sound modules (the js/basketball/audio modules, a few KB) are part of that graph; the
+// manifest (assets/audio/audio-manifest.json) and the 19 MP3/WAV files (~4 MB) are NOT precached: the court
+// fetches them when it opens, and they are kept at runtime below (whole-file GETs only, never an error).
+// tools/basketball/sw.test.mjs checks this list against the real import graph.
+const BASKETBALL = [
+  'js/basketball/classic/hoopMode.js', 'js/basketball/classic/court2d.js', 'js/basketball/classic/aim.js',
+  'js/basketball/classic/view2d.js', 'js/basketball/classic/powerMeter.js', 'js/basketball/classic/aimBar.js', 'js/basketball/adapters/reminderSubmit.js',
+  'js/basketball/core/assist.js', 'js/basketball/core/colliders.js', 'js/basketball/core/courtSpec.js',
+  'js/basketball/core/difficulty.js', 'js/basketball/core/movingHoop.js', 'js/basketball/core/physics.js',
+  'js/basketball/core/positions.js', 'js/basketball/core/prankRules.js', 'js/basketball/core/scoring.js', 'js/basketball/core/shotLifecycle.js',
+  'js/basketball/core/themes.js', 'js/basketball/core/units.js',
+  'js/basketball/core/rules/challenge.js', 'js/basketball/core/rules/stats.js',
+  'js/basketball/audio/hoopAudio.js', 'js/basketball/audio/soundDirector.js', 'js/basketball/audio/shotEvents.js',
+  'js/basketball/audio/audioOutput.js', 'js/basketball/audio/manifestFallback.js'
+];
+
 const PRECACHE = [
+  './', 'index.html',
   'offline.html', 'manifest.webmanifest', 'kangaroo.png',
   'icons/icon-192.png', 'icons/icon-512.png',
   'css/app.css',
@@ -26,10 +52,22 @@ const PRECACHE = [
   'js/features/rooLines.js', 'js/features/tasks.js', 'js/features/focus.js',
   'js/features/stats.js', 'js/features/countdowns.js', 'js/features/settings.js',
   'js/features/today.js', 'js/features/mascot.js', 'js/features/greeting.js',
-  'js/features/clockface.js', 'js/features/views.js', 'js/features/navmenus.js', 'js/features/checkin.js',
+  'js/features/clockface.js', 'js/features/views.js', 'js/features/navmenus.js', 'js/features/checkin.js', 'js/features/tour.js',
   'cameos/cameo-core.js', 'cameos/cheer.js', 'cameos/hello.js', 'cameos/plumber.js', 'cameos/dunk.js', 'cameos/pirate.js',
-  'cameos/roo-head.webp', 'cameos/roo-shades.webp', 'cameos/roo-hello-head.webp'
+  'cameos/roo-head.webp', 'cameos/roo-shades.webp', 'cameos/roo-hello-head.webp',
+  ...BASKETBALL
 ];
+
+/* Look a request up in THIS version's caches only. A bare caches.match() also searches the caches of a newer
+ * worker that is installing next to this one, which can hand an old page a newer module (mixed versions). */
+async function fromOwnCaches(req, opts) {
+  for (const name of [SHELL, RUNTIME]) {
+    const c = await caches.open(name);
+    const hit = await c.match(req, opts);
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -68,7 +106,7 @@ self.addEventListener('fetch', event => {
         if (res.ok) { const c = await caches.open(RUNTIME); c.put(url.pathname, res.clone()); }
         return res;
       } catch (e) {
-        return (await caches.match(url.pathname)) || (await caches.match('offline.html')) || Response.error();
+        return (await fromOwnCaches(url.pathname)) || (await fromOwnCaches('offline.html')) || Response.error();
       }
     })());
     return;
@@ -85,9 +123,9 @@ self.addEventListener('fetch', event => {
   if (/\.(mp4|webm|mov|m4v)$/i.test(url.pathname)) return;
 
   // our static files: serve from cache, refresh in the background (stale-while-revalidate)
-  if (/\.(js|css|png|webp|svg|jpg|jpeg|mp3|webmanifest|json|woff2?)$/i.test(url.pathname)) {
+  if (/\.(js|css|png|webp|svg|jpg|jpeg|mp3|wav|webmanifest|json|woff2?)$/i.test(url.pathname)) {
     event.respondWith((async () => {
-      const cached = await caches.match(req, { ignoreSearch: true });
+      const cached = await fromOwnCaches(req, { ignoreSearch: true });
       const network = fetch(req).then(async res => {
         if (res.ok && res.type === 'basic') { const c = await caches.open(RUNTIME); c.put(req, res.clone()); }
         return res;

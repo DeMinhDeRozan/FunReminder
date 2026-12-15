@@ -81,7 +81,7 @@
 - ☁️ Hybrid architecture: AWS serverless website + GCP TTS server.
 - 🚨 Prompt-injection defence: three detection layers (regex, a pre-Bedrock gate, and Claude itself). Every caught injection adds a strike, and three strikes give a temporary ban stored per account on the server, so it follows the user between devices.
 - 🧾 Structured security logs (ECS JSON) sent to CloudWatch. Prompt text is never logged, only a hash and a length.
-- 🔎 Detection-as-code: 11 Sigma rules kept in Git ([FRSec](https://github.com/DeMinhDeRozan/FRSec)), linted and tested in CI, then deployed to Kibana's Detection Engine.
+- 🔎 Detection-as-code: 18 active Sigma rules (20 total) kept in Git ([FRSec](https://github.com/DeMinhDeRozan/FRSec)), linted and tested in CI, then deployed to Kibana's Detection Engine.
 - 🤖 n8n automation: a daily LLM triage of new alerts and a weekly security report by email. Numbers come from Elasticsearch aggregations, words come from the LLM.
 - 🖥️ Azure SIEM lab: Elasticsearch, Kibana and n8n in Docker on a VM that GitHub Actions (OIDC) starts and deallocates on a schedule.
 

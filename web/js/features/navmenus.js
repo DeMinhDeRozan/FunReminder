@@ -44,7 +44,8 @@ export function openMore(id, anchor) {
                     // on the bottom bar these three live here instead of in the bar
                     menuItem('events', 'Events', go(() => openPanel('events')), { cls: 'fr-mob' }),
                     menuItem('eye-off', 'Hide the app', go(() => window.FR && FR.openHideMode && FR.openHideMode()), { cls: 'fr-mob' }),
-                    menuItem('settings', 'Settings', go(() => openPanel('settings')), { cls: 'fr-mob' })),
+                    menuItem('settings', 'Settings', go(() => openPanel('settings')), { cls: 'fr-mob' }),
+                    menuItem('info', 'Guide: how it works', go(() => window.FR && FR.startTour && FR.startTour({ from: 'more' })), { cls: 'fr-mob' })),
                 h('div', { class: 'fr-menu-head' }, 'About FunReminder'),
                 h('div', { class: 'fr-menu' }, ...LINKS.map(l =>
                     h('a', { class: 'fr-menu-item fr-menu-link', href: l.href, target: '_blank', rel: 'noopener', dataset: { link: l.id }, onclick: () => close() },

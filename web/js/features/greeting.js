@@ -1,7 +1,7 @@
 /* Roo says hello on every visit, by name.
  *
  * Once per visit (one browser-tab session), ~2 s after the page settles, the "hello" cameo hops in
- * and greets the signed-in user by the name part of their email (jason.le@… -> "jason.le").
+ * and greets the signed-in user by the name part of their email (sam.lee@… -> "sam.lee").
  * Guests get a nudge to log in. The line depends on the moment: late night, a long absence,
  * a quick return, Monday morning, Friday arvo, a ban in progress.
  *
@@ -20,7 +20,7 @@ const QUICK_MS = 30 * 60 * 1000;        // back within half an hour
 const AWAY_DAYS = 3;
 const MAX_NAME = 24;
 
-/* "jason.le+fr@gmail.com" -> "jason.le". Falls back to the given name, then the first word of name. */
+/* "sam.lee+fr@example.com" -> "sam.lee". Falls back to the given name, then the first word of name. */
 export function greetName(u) {
     if (!u) return null;
     let n = '';
@@ -83,6 +83,10 @@ export function initGreeting({ prevSeen = 0, firstVisit = false } = {}) {
             return;
         }
         if (alreadyGreeted() || typeof window.playCameo !== 'function') return;
+        if (document.body.classList.contains('fr-tour-on')) {                 // the tour first, then hello
+            window.addEventListener('fr:tour-end', () => setTimeout(go, 1200), { once: true });
+            return;
+        }
         const busy = window.FRCameos && FRCameos.isBusy && FRCameos.isBusy();
         const covered = document.body.classList.contains('fr-cm-on');            // Clock mode is up
         if ((busy || covered) && tries++ < 3) { setTimeout(go, 3000); return; }

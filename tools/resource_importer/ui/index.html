@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FunReminder · Resource Importer</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script>window.FR_KEY = '__KEY__';</script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">FunReminder <span>Resource Importer</span></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tabCom" class="tab on" aria-selected="true">Comment bóng rổ</button>
+    <button role="tab" id="tabGif" class="tab" aria-selected="false">Nền GIF (ASCII)</button>
+  </nav>
+  <div class="spacer"></div>
+  <button id="btnUndo" title="Hoàn tác (Ctrl+Z)">↶</button>
+  <button id="btnRedo" title="Làm lại (Ctrl+Y)">↷</button>
+  <button id="btnCheck" title="Kiểm tra các file game cần">Kiểm tra</button>
+  <button id="btnTest" title="Chạy test Node của phần âm thanh">Chạy test</button>
+  <button id="btnSave" class="primary" title="Ghi mọi thay đổi vào project (Ctrl+S)">Lưu vào project</button>
+</header>
+
+<main>
+  <!-- ======================= commentary ======================= -->
+  <section id="paneCom" class="pane on">
+    <div class="tools">
+      <label class="btn"><input type="file" id="pickWav" accept=".wav,audio/wav" multiple hidden>+ Thêm comment (.wav)</label>
+      <button id="btnLayout" title="Xếp lại: cột trái Khi ném, cột phải kết quả">Sắp xếp lại</button>
+      <button id="btnFit" title="Vừa khung">Vừa khung</button>
+      <label>Lọc cú ném
+        <select id="filterCat"><option value="">Tất cả</option></select>
+      </label>
+      <label class="chk"><input type="checkbox" id="showImplicit"> Hiện mọi cặp tự động</label>
+      <span class="hint">Kéo từ chấm tròn bên phải của comment "Khi ném" sang comment kết quả để link. Kéo thả file .wav vào đây để thêm. Ctrl+C / Ctrl+V để copy, Delete để xoá.</span>
+    </div>
+    <div class="work">
+      <div id="graph" class="graph" tabindex="0" aria-label="Bảng node comment">
+        <div id="world" class="world">
+          <svg id="edges" class="edges" width="4000" height="4000" aria-hidden="true"></svg>
+          <div id="nodes"></div>
+        </div>
+        <div class="legend">
+          <span class="lg release">Khi ném</span><span class="lg score">Vào rổ</span><span class="lg air_ball">Air ball</span><span class="lg miss">Trượt</span>
+          <span class="lg link">— link</span><span class="lg auto">┄ cặp tự động</span>
+        </div>
+        <div id="dropHint" class="drop-hint">Thả file .wav để thêm comment</div>
+      </div>
+      <aside id="inspector" class="inspector"></aside>
+    </div>
+  </section>
+
+  <!-- ======================= gifs ======================= -->
+  <section id="paneGif" class="pane">
+    <div class="tools">
+      <label class="btn"><input type="file" id="pickGif" accept=".gif,image/gif" multiple hidden>+ Thêm nền GIF</label>
+      <span class="hint">Thứ tự ở đây là thứ tự trong bảng chọn nền của app. Ảnh tĩnh (thumbs) được tạo tự động. Kéo thả file .gif vào đây để thêm.</span>
+    </div>
+    <div id="gifDrop" class="gif-scroll">
+      <div id="gifUnreg" class="unreg"></div>
+      <div id="gifGrid" class="gif-grid"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="status"><span id="status">Đang tải…</span><span id="dirty" class="dirty" hidden>● Có thay đổi chưa lưu</span></footer>
+
+<dialog id="dlg"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><menu><button value="ok" class="primary">Đóng</button></menu></form></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>

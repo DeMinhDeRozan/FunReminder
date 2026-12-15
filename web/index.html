@@ -1246,14 +1246,87 @@
         .court-stage.dragging canvas { cursor: grabbing; }
         .court-stage:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 2px; }
         /* what Roo says, while the chat log is hidden behind the court */
+        /* Phase 05 follow-up: a compact row of its own above the stage (not over the canvas). The row keeps its
+           reserved height while empty, so a message appearing or wrapping never resizes the stage mid-drag;
+           long text (a fired alarm) scrolls inside the row instead of growing over the court. */
         .court-say {
-            position: absolute; left: 10px; right: 10px; top: 10px; z-index: 2;
-            display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; border-radius: 14px;
+            position: relative; flex: none; box-sizing: border-box; height: 52px; overflow-y: auto; overscroll-behavior: contain;
+            display: flex; gap: 8px; align-items: flex-start; padding: 7px 12px; border-radius: 14px;
             background: rgba(10, 27, 30, .92); border: 1px solid rgba(217, 164, 65, .35);
-            box-shadow: var(--lift-1); color: var(--ink); font: 500 13px/1.4 var(--body);
-            opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity .25s, transform .25s var(--ease-out);
+            box-shadow: var(--lift-1); color: var(--ink); font: 500 13px/1.35 var(--body); overflow-wrap: anywhere;
+            opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .25s, transform .25s var(--ease-out);
         }
         .court-say.show { opacity: 1; transform: none; }
+        .court-say.alarm { pointer-events: auto; }
+        @media (max-width: 560px), (max-height: 700px) { .court-say { height: 44px; padding: 5px 10px; font-size: 12px; line-height: 1.3; } }
+        /* when a short phone cannot fit the row + stage + controls, the court scrolls inside its own box (it never
+           runs under the composer); hoopMode scrolls it so the ball is in view when a ball is loaded */
+        body.hoop-on .court { overflow-y: auto; overscroll-behavior: contain; }
+        body.hoop-reduced .court-say { transition: none; transform: none; }
+        /* Phase 06: optional personal stats, outside the playable stage */
+        /* Phase 07: Immersive 3D draws on its own WebGL canvas inside the same stage (Classic's canvas is hidden) */
+        .court-stage.court-3d { background: #0A1B1E; }
+        .court-stage.court-3d input[type="range"] { touch-action: pan-x; }
+        .court-opt[hidden] { display: none; }
+        /* Phase 08: on short screens (phones, landscape, small laptops) the court needs the height the header used:
+           while the court is open the header keeps only the clock and the action buttons (Basketball: on stays
+           reachable to leave the mode). The ban layout has its own header rules above and is left alone. */
+        @media (max-height: 820px) {   /* Phase 10: 820 (was 760) so 768-px laptops keep the court's controls in view */
+            body.hoop-on:not(.is-banned) .header { grid-template-areas: "actions clock"; padding-top: 8px; padding-bottom: 8px; row-gap: 0; }
+            body.hoop-on:not(.is-banned) .header .who, body.hoop-on:not(.is-banned) .header .progress,
+            body.hoop-on:not(.is-banned) .header .clock-date, body.hoop-on:not(.is-banned) .header .fr-zone-chip { display: none; }
+            body.hoop-on:not(.is-banned) .header .clock-main { font-size: 26px; }
+            body.hoop-on:not(.is-banned) .header .clock-main .sec { font-size: 14px; }
+            body.hoop-on .court { padding-top: 8px; gap: 6px; }
+        }
+        /* Phase 10: a taller playing area, so a pull has room: half the viewport, but never more than the court box
+           shows above the fold (say row + gaps = 64 px), so the ball and the hoop are both in view at scroll 0. The
+           controls, stats and status line sit below the stage, never on it; the court box scrolls to them.
+           Without container units the Phase 08 rule (fill what is left, min 210 px) stays. */
+        @supports (height: 1cqh) {
+            body.hoop-on:not(.is-banned) .court { container-type: size; }
+            body.hoop-on:not(.is-banned) .court-stage { flex: none; height: clamp(210px, min(50vh, 100cqh - 64px), 600px); }
+            /* 768-px laptops and phones: capped so Mode/View/Court stay in view on a laptop */
+            @media (max-height: 820px) { body.hoop-on:not(.is-banned) .court-stage { height: clamp(210px, min(50vh, 100cqh - 64px), 380px); } }
+        }
+        /* Phase 10: the live power meter (classic/powerMeter.js), both renderers, only while a pull is active.
+           Left edge of the stage: the 3D Arc control is on the right, the hoop and the ball sit further in. */
+        .hoop-power { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 3; pointer-events: none;
+            display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 7px 6px; border-radius: 12px; min-width: 38px;
+            background: rgba(10, 27, 30, .82); border: 1px solid rgba(217, 164, 65, .5); box-shadow: 0 4px 14px -6px rgba(0, 0, 0, .7);
+            font: 700 12px/1 var(--body); color: #EEE7D2; font-variant-numeric: tabular-nums; }
+        /* Classic: horizontal, bottom-right under the hoop (its ball is on the left and is pulled left/down) */
+        .hoop-power-h { left: auto; right: 8px; top: auto; bottom: 8px; transform: none; flex-direction: row; padding: 6px 9px; gap: 7px; }
+        .hoop-power-h .hoop-power-bar { width: clamp(80px, 22vw, 170px); height: 12px; }
+        .hoop-power-h .hoop-power-fill { top: 0; right: auto; height: 100%; width: 0; background: linear-gradient(90deg, #D9A441, #F4D48A); }
+        .hoop-power-h.strong .hoop-power-fill { background: linear-gradient(90deg, #D9A441, #E8743B); }
+        .hoop-power-h .hoop-power-tick { top: 0; bottom: 0; left: 0; right: auto; width: 2px; height: auto; margin: 0 0 0 -1px; }
+        .hoop-power-h .hoop-power-pct { min-width: 34px; max-width: none; white-space: nowrap; }
+        .hoop-power[hidden], .hoop-power-tick[hidden] { display: none; }
+        .hoop-power-lbl { font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: #D9A441; }
+        .hoop-power-bar { position: relative; width: 12px; height: clamp(56px, 16vh, 140px); border-radius: 6px; overflow: hidden;
+            background: rgba(238, 231, 210, .16); border: 1px solid rgba(238, 231, 210, .22); }
+        .hoop-power-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: linear-gradient(0deg, #D9A441, #F4D48A); }
+        .hoop-power.strong .hoop-power-fill { background: linear-gradient(0deg, #D9A441, #E8743B); }
+        .hoop-power-tick { position: absolute; left: 0; right: 0; height: 2px; margin-bottom: -1px; background: #EEE7D2; box-shadow: 0 0 0 1px rgba(10, 27, 30, .7); }
+        .hoop-power-pct { max-width: 64px; text-align: center; white-space: normal; font-size: 11px; line-height: 1.15; }
+        @media (max-height: 480px) { .hoop-power { padding: 4px 5px; gap: 3px; } .hoop-power-lbl { display: none; } }
+        /* landscape phones: a lower stage so the board, rim and the ball with its pull room fit in view together */
+        @media (max-height: 480px) { body.hoop-on:not(.is-banned) .court-stage { height: auto; flex: 1; min-height: 150px; } }
+        .court-statsbtn { min-height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer; font: 600 12px/1 var(--body); color: var(--ink);
+            background: var(--enamel-lo); border: 1px solid rgba(238, 231, 210, .18); }
+        .court-statsbtn[aria-expanded="true"] { color: var(--brass-hi); border-color: rgba(217, 164, 65, .55); }
+        .court-statsbtn:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 2px; }
+        .court-stats { flex: none; max-height: 190px; overflow: auto; padding: 8px 10px; border-radius: 14px; background: rgba(10, 27, 30, .85);
+            border: 1px solid var(--line); font: 500 11.5px/1.3 var(--body); color: var(--muted); }
+        .court-stats[hidden] { display: none; }
+        .court-stats-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: var(--ink); }
+        .court-stats-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        .court-stats-table caption { text-align: left; font-size: 10.5px; padding-bottom: 3px; }
+        .court-stats-table th, .court-stats-table td { padding: 2px 4px; text-align: right; white-space: nowrap; }
+        .court-stats-table th[scope="row"], .court-stats-table thead th:first-child { text-align: left; color: var(--ink); font-weight: 600; }
+        .court-stats-table thead th { font-weight: 600; color: var(--brass-hi); }
+        .court-stats-foot { margin-top: 4px; font-size: 11px; }
         .court-say.alarm { border-color: var(--brass); box-shadow: 0 0 0 3px rgba(217, 164, 65, .18), var(--lift-1); font-weight: 600; }
         /* a speech bubble for what Roo says, the page's own bell for a fired alarm */
         .court-say::before { content: ""; flex: none; width: 15px; height: 15px; margin-top: 1px; color: var(--brass);
@@ -1279,6 +1352,27 @@
         body.hoop-free #hoopSkip, body.hoop-free #hoopEdit { display: none; }
         body.hoop-free.hoop-reduced #hoopShoot { display: block; flex: 1 1 170px; }
         @media (max-width: 560px) { .court { padding: 10px 12px 2px; } .court-btn { flex-basis: 120px; font-size: 12.5px; } }
+        /* Basketball V2: shooting spot / level pickers (Classic court) */
+        .court-opts { display: flex; gap: 8px 14px; flex-wrap: wrap; justify-content: center; align-items: center; font: 500 12px/1.2 var(--body); color: var(--muted); }
+        .court-opt { display: inline-flex; gap: 6px; align-items: center; }
+        .court-opt select { min-height: 32px; padding: 0 8px; border-radius: 10px; color: var(--ink); font: 600 12px/1.2 var(--body);
+            background: var(--enamel-lo); border: 1px solid rgba(238, 231, 210, .18); }
+        .court-opt select:disabled { opacity: .5; }
+        .court-opt input { accent-color: var(--brass); }
+        .court-assist[hidden] { display: none; }
+        body.hoop-reduced .court-opts { display: none; }
+        /* Basketball V2 Phase 05: game mode picker + Challenge score line */
+        .court-modes { display: flex; gap: 8px 14px; flex-wrap: wrap; justify-content: center; align-items: center; font: 500 12px/1.2 var(--body); color: var(--muted); }
+        .court-hud { font: 700 12.5px/1.2 var(--body); color: var(--brass-hi); letter-spacing: .02em; }
+        .court-hud[hidden], #hoopRestart[hidden] { display: none; }
+        body.hoop-game #hoopSkip, body.hoop-game #hoopEdit { display: none; }
+        body.hoop-game.hoop-reduced #hoopShoot { display: block; flex: 1 1 170px; }
+        /* Phase 12: Immersive 3D is a screen of its own inside the stage (js/basketball/immersive/screen3d.js, its CSS
+           scoped to .hoop3d). Its controls, status and Roo's line move into it, so the stage takes the court's height. */
+        body.hoop-on.hoop-3d .court-stage { background: #040507; border-color: rgba(255, 255, 255, .09); }
+        @supports (height: 1cqh) {
+            body.hoop-on.hoop-3d:not(.is-banned) .court-stage { height: clamp(210px, 100cqh - 10px, 920px); }
+        }
         /* ===== end HOOP MODE CSS ===== */
     </style>
     <!-- FunReminder 2: local-first features (css/app.css + js/main.js) -->
@@ -1402,16 +1496,36 @@
 
     <!-- ===== HOOP MODE (Basketball alarm): markup. Takes the chat's place while the mode is on. ===== -->
     <div class="court" id="hoopCourt">
+        <!-- Roo's commentary: its own row ABOVE the playable stage, so it never covers the board, rim or ball -->
+        <div class="court-say" id="hoopSay" aria-hidden="true"></div>
         <div class="court-stage" id="hoopStage" tabindex="0" role="group"
              aria-label="Basketball court. Type a reminder below and press OK to put it on the ball, then drag the ball back and let go to shoot. Space shoots for you.">
             <canvas id="hoopCanvas"></canvas>
-            <div class="court-say" id="hoopSay" aria-hidden="true"></div>
+        </div>
+        <div class="court-modes" id="hoopModes">
+            <label class="court-opt">Mode <select id="hoopMode" aria-label="Game mode"></select></label>
+            <!-- Phase 07: Classic 2D is the initial court; Immersive 3D is loaded only when picked here -->
+            <label class="court-opt">View <select id="hoopView" aria-label="Court view"></select></label>
+            <!-- Phase 08: court colours (both views) and Immersive graphics quality (3D only), kept on this device -->
+            <label class="court-opt">Court <select id="hoopTheme" aria-label="Court theme"></select></label>
+            <label class="court-opt" id="hoopQualityWrap" hidden>Graphics <select id="hoopQuality" aria-label="3D graphics quality"></select></label>
+            <span class="court-hud" id="hoopHud" hidden></span>
+            <button type="button" class="court-statsbtn" id="hoopStatsBtn" aria-controls="hoopStats" aria-expanded="false">Stats</button>
+        </div>
+        <div class="court-stats" id="hoopStats" role="region" aria-label="Your shooting stats" hidden></div>
+        <div class="court-opts" id="hoopOpts">
+            <label class="court-opt">Spot <select id="hoopPos" aria-label="Shooting spot"></select></label>
+            <label class="court-opt">Level <select id="hoopLevel" aria-label="Difficulty"></select></label>
+            <label class="court-opt court-assist" id="hoopAssistWrap" title="Nudges a near miss toward the make at release (Easy, Normal, Hard; never Realistic). The aim bar shows how far off you are." hidden><input type="checkbox" id="hoopAssist"> Aim correction</label>
+            <label class="court-opt court-meter" id="hoopMeterWrap" title="Show the power bar and % while you pull (the shot's power works the same either way)"><input type="checkbox" id="hoopMeter" checked> Show Shot Power Meter</label>
+            <label class="court-opt court-pranks" id="hoopPranksWrap" title="Once in a long while in Free Play (3D), Roo swaps in an overinflated ball. It never counts as a shot."><input type="checkbox" id="hoopPranks" checked> Roo's Random Pranks</label>
         </div>
         <div class="court-status" id="hoopStatus" role="status" aria-live="polite"></div>
         <div class="court-actions">
             <button type="button" class="court-btn primary" id="hoopShoot" disabled>Shoot for me</button>
             <button type="button" class="court-btn" id="hoopSkip" aria-label="Save without shooting" title="Save without shooting" disabled>Just save it</button>
             <button type="button" class="court-btn slim" id="hoopEdit" disabled>Edit text</button>
+            <button type="button" class="court-btn slim" id="hoopRestart" hidden>Restart round</button>
         </div>
     </div>
 
@@ -1429,7 +1543,7 @@
         <button class="scroll-bottom" id="scrollBottom" aria-label="Scroll to bottom">↓</button>
 
         <div class="input-bar">
-            <input type="text" id="userInput" placeholder="Type here, ya legend..." autocomplete="off">
+            <input type="text" id="userInput" placeholder="Type here, ya legend..." autocomplete="off" maxlength="150">
             <button class="send" id="sendBtn" onclick="handleSend()" aria-label="Send" disabled>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
             </button>
@@ -2796,10 +2910,17 @@
         if (!queuePlaying) playNextInQueue();
     }
 
+    /* Phase 11 hook: other sound in the page (the basketball court) goes quiet while a reminder's TTS / bell plays,
+       the TTS -> bell gap included (queuePlaying stays true from the first start to the end of the queue). */
+    function _alarmAudio(on) {
+        if (queuePlaying === on) return;
+        queuePlaying = on;
+        try { window.dispatchEvent(new CustomEvent('fr-alarm-audio', { detail: { active: on } })); } catch (e) {}
+    }
     function playNextInQueue() {
         const reminder = audioQueue.shift();
-        if (!reminder) { queuePlaying = false; return; }
-        queuePlaying = true;
+        if (!reminder) { _alarmAudio(false); return; }
+        _alarmAudio(true);
         const el = currentAudioObj;
         const ttsUrl = reminderAudioUrl(reminder);
         let stage = ttsUrl ? 'tts' : 'bell';
@@ -3494,7 +3615,9 @@
             appendMessage(
                 e && e.name === 'AbortError'
                     ? "Server's slow as, mate. It might've saved, so check before ya retry!"
-                    : "Bloody hell, error!",
+                    : navigator.onLine === false
+                        ? "You're offline, mate, so nothing got saved. Try again once you're back online."
+                        : "Bloody hell, error!",
                 'bot'
             );
         } finally {
@@ -3782,667 +3905,99 @@
      by a court: you type the reminder in the normal input, press OK, and the text becomes the ball. Sink it (or press
      "Save without shooting") and the alarm is saved by the page's OWN handleSend() - same validation, same
      POST /reminder, same history and ringing. Switching the pill off puts the original chat UI back.
-     Nothing else in the page is changed. Preference key: mate_hoop_mode ('on' | 'off'), like mate_voice_mode. -->
+     Preference key: mate_hoop_mode ('on' | 'off'), like mate_voice_mode.
+     Basketball V2 (Phase 03): the game itself lives in js/basketball/ (shared world-space core + Classic 2D court,
+     classic/hoopMode.js). This block is only the HOST BRIDGE: it hands the page's own pieces to that module and
+     keeps window.handleSend / window.toggleHoopMode defined from the first moment. No 3D code is loaded here. -->
 <script>
 (function () {
     'use strict';
-    const HOOP_KEY = 'mate_hoop_mode';
     const $ = id => document.getElementById(id);
-    const court = $('hoopCourt'), stage = $('hoopStage'), cv = $('hoopCanvas'), g = cv.getContext('2d');
-    const statusEl = $('hoopStatus'), sayEl = $('hoopSay');
-    const btnShoot = $('hoopShoot'), btnSkip = $('hoopSkip'), btnEdit = $('hoopEdit'), toggleBtn = $('hoopBtn');
     const origSend = window.handleSend;          // the page's own alarm-creation path, reused untouched
+    let ctl = null;
+    const host = Object.freeze({
+        userInput, sendBtn, chatBox,
+        courtEl: $('hoopCourt'), stage: $('hoopStage'), canvas: $('hoopCanvas'), statusEl: $('hoopStatus'), sayEl: $('hoopSay'),
+        btnShoot: $('hoopShoot'), btnSkip: $('hoopSkip'), btnEdit: $('hoopEdit'), toggleBtn: $('hoopBtn'),
+        posSel: $('hoopPos'), levelSel: $('hoopLevel'), assistBox: $('hoopAssist'), assistWrap: $('hoopAssistWrap'), meterBox: $('hoopMeter'), pranksBox: $('hoopPranks'),
+        modeSel: $('hoopMode'), hudEl: $('hoopHud'), btnRestart: $('hoopRestart'),
+        statsEl: $('hoopStats'), statsBtn: $('hoopStatsBtn'), viewSel: $('hoopView'),
+        themeSel: $('hoopTheme'), qualitySel: $('hoopQuality'), qualityWrap: $('hoopQualityWrap'),
+        /* Phase 08: court theme + 3D graphics quality through the same local data manager (fr_state_hoopPrefs) */
+        prefsStore: {
+            available: () => !!(window.FR && FR.store && FR.store.getState),
+            load: () => FR.store.getState('hoopPrefs', null),
+            save: v => FR.store.setState('hoopPrefs', v)
+        },
+        /* Phase 06: compact shooting aggregates through the app's local data manager (fr_state_hoopStats) */
+        statsStore: {
+            available: () => !!(window.FR && FR.store && FR.store.getState),
+            load: () => FR.store.getState('hoopStats', null),
+            save: v => FR.store.setState('hoopStats', v)
+        },
+        soundOn: () => !(window.FR && FR.store) || (FR.store.getPreference('sound.enabled') !== false && FR.store.getPreference('sound.effects') !== false),
+        /* Phase 11: court sound (audio/hoopAudio.js). Commentary is its own switch (Settings › Sound › Commentary);
+           the output is the app's own AudioContext + master volume (js/audio/audioManager.js) once the page was touched. */
+        commentaryOn: () => !(window.FR && FR.store) || FR.store.getPreference('sound.commentary') !== false,
+        volume: () => (window.FR && FR.store) ? (FR.store.getPreference('sound.enabled') === false ? 0 : +FR.store.getPreference('sound.volume')) : 0.7,
+        audioOutput: () => (window.FR && FR.audioOutput) ? FR.audioOutput() : null,
+        alarmAudioActive: () => queuePlaying,
+        onAlarmAudio: fn => { window.addEventListener('fr-alarm-audio', fn); return () => window.removeEventListener('fr-alarm-audio', fn); },
+        rooPref: k => (window.FR && FR.store) ? FR.store.getPreference(k) : true,
+        send: () => origSend(),                  // handed ONLY to the Reminder Mode adapter inside the module
+        isBanLocked: () => isBanLocked(),
+        isOffline: () => navigator.onLine === false,   // Phase 09: an offline make keeps the reminder instead of "saving" it
+        pickLine: (name, list) => pickLine(name, list),
+        unlockSound: () => unlockSound(),
+        updateSendBtn: () => updateSendBtn(),
+        appendMessage: (t, side, id, save) => appendMessage(t, side, id, save),
+        reducedMotion: () => (typeof _frReduced === 'function') ? _frReduced() : window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        playSfx: n => { if (window.FR && FR.playSfx) FR.playSfx(n); },
+        /* the app's EFFECTIVE motion preference changes: OS setting, Settings › Motion (FR.store 'pref'), and the
+           body.fr-still class that the scenes module keeps in step with both. Returns an unsubscribe function. */
+        watchMotion: fn => {
+            const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+            const onPref = e => { const k = e && e.detail && e.detail.key; if (k === 'motion' || k === '*') fn(); };
+            const store = (window.FR && FR.store && FR.store.addEventListener) ? FR.store : null;
+            const mo = new MutationObserver(fn);
+            mq.addEventListener('change', fn);
+            if (store) store.addEventListener('pref', onPref);
+            mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            return () => { mq.removeEventListener('change', fn); if (store) store.removeEventListener('pref', onPref); mo.disconnect(); };
+        }
+    });
+    const hoopPref = () => { try { return localStorage.getItem('mate_hoop_mode') === 'on'; } catch (e) { return false; } };
+    /* 'loading' until the module is in and initialised, then 'ready'; 'failed' if the import or initHoopMode()
+       throws. While loading, a basketball user's OK keeps the text in the box (nothing is queued or replayed).
+       Failed: plain chat again, through the page's own handleSend (its ban checks included). */
+    let status = 'loading', ctlPainted = false;
     const origPlaceholder = userInput.placeholder;
-    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-    const pick = a => a[Math.floor(Math.random() * a.length)];
-
-    /* ---------- state ---------- */
-    let on = false, armed = false, text = '', reduced = false, sayTimer = 0;
-    let free = false;                         // FREE PLAY: the ban forces the court on, nothing is ever sent
-    let raf = 0, lastT = 0, state = 'idle';   // idle | aim | drag | fly | return | scored
-    let W = 0, H = 0, dpr = 1, R = 18, G = 0, K = 0, maxPull = 0, rimY = 0, rimW = 0, floorY = 0;
-    let S = { x: 0, y: 0 }, RL = { x: 0, y: 0 }, RR = { x: 0, y: 0 }, board = { x: 0, y0: 0, y1: 0, w: 8 }, vAuto = null;
-    const b = { x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0, rot: 0 };
-    const net = { x: 0, vx: 0, y: 0, vy: 0 };
-    let drag = null, flyT = 0, scoreT = 0, retT = 0, retFrom = null, pulse = -1, pop = -1, parts = [], lastHit = 0, quiet = false;
-    let anchor = { x: 0, y: 0 }, autoFetch = false;        // anchor = where the ball lies now; it is shot from there
-    /* Roo's sledging when a shot misses (never the same one twice in a row, like the rest of his lines) */
-    const MISS_LINES = [
-        "Airball. Even the net's embarrassed for ya.",
-        "Oi, the hoop's the orange one. Just so we're clear.",
-        "Ya should watch more NBA, ey.",
-        "Ya threw that like it owed ya money.",
-        "Nice arc, mate. Wrong postcode.",
-        "Rim said nah, not today.",
-        "That's goin' straight on the blooper reel, champ.",
-        "All backboard, no dignity.",
-        "Me nan shoots better than that, and she's a kangaroo.",
-        "Bricked it. Have another crack, the ball's still warm.",
-        "Swing and a miss. Wrong sport, legend.",
-        "That ball's got more bounce than your effort, mate."
-    ];
-    /* ---------- FREE PLAY pools (used ONLY while banned: see the BAN BANNER block) ----------
-       Free play has its own sledges so a tease during a ban can never be mistaken for a real miss on a
-       prompt, and so the test suite can tell the two states apart. Same "never twice in a row" rule
-       through the page's own pickLine. */
-    const FREE_MISS_LINES = [
-        "Still in the bin, and still can't shoot. Rough arvo.",
-        "Ya got nowhere to be, mate, and ya still rushed it.",
-        "All the time in the world. Maybe use some of it.",
-        "Bricked it. Nobody's even watchin', which is worse.",
-        "That one went to the servo and didn't come back.",
-        "Strewth. The backboard's filin' a complaint.",
-        "Fair dinkum, that was a dunny shot.",
-        "Even the bin chicken would've sunk that one.",
-        "Ya nan's got a better release, and she's on smoko.",
-        "Ball's embarrassed. It's hidin' over there.",
-        "Crikey. Nice arc, wrong postcode.",
-        "Miss. Clock's not movin' any faster, ey.",
-        "Ya shootin', or just throwin' things? Hard to tell.",
-        "Rim said nah. Rim says nah a lot to you.",
-        "Off the shed, off the fence, off into the paddock.",
-        "That's a snag off the barbie, mate. Straight on the ground.",
-        "Air. Just air. Beautiful, empty air.",
-        "Ya had one job and the ball had other plans.",
-        "She'll be right. Eventually. Not that shot though.",
-        "Miss number too-many. Have a bikkie and reset.",
-        "Ya threw that like it owed ya money. Again.",
-        "That arc was a cry for help, mate.",
-        "Backboard's gettin' more touches than the net.",
-        "No worries, plenty of balls left. Infinite, actually."
-    ];
-    const FREE_SCORE_LINES = [
-        "Cracker shot, mate. Still in the bin though.",
-        "Swish. Doesn't shorten the clock, but nice.",
-        "Ripper! Dead-set ripper. Now do it again.",
-        "Nothin' but net. Nothin' but time, either.",
-        "Beauty. Roo approves. Roo can't unban ya.",
-        "Bang. That's the good stuff.",
-        "Fair dinkum, that was clean.",
-        "Money. Shame it won't buy ya out of the bin.",
-        "Oi! Look at that. Bench player of the year.",
-        "Buckets. Keep warm, yer nearly out.",
-        "She'll be right, that one went straight down.",
-        "Too easy. Rack 'em up again."
-    ];
-
-    const sfx = n => { if (quiet) return; try { if (window.FR && FR.playSfx) FR.playSfx(n); } catch (e) {} };
-    const setStatus = s => { if (!quiet) statusEl.textContent = s; };
-
-    /* ---------- the option: a pill next to Original / History / Clear, remembered like mate_voice_mode ---------- */
-    try { on = localStorage.getItem(HOOP_KEY) === 'on'; } catch (e) {}
-
-    function renderMode() {
-        document.body.classList.toggle('hoop-on', on);
-        if (toggleBtn) { toggleBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); toggleBtn.textContent = on ? 'Basketball: on' : 'Basketball'; }
-        if (!isBanLocked()) userInput.placeholder = on ? 'Your reminder, then OK to load the ball…' : origPlaceholder;
-        sendBtn.setAttribute('aria-label', on ? 'OK: put this reminder on the ball' : 'Send');
-        sendBtn.title = on ? 'OK: put this reminder on the ball' : '';
+    function fallBack(err) {
+        status = 'failed'; ctl = null;
+        console.error('Basketball mode failed to load', err);
+        document.body.classList.remove('hoop-on', 'hoop-armed', 'hoop-reduced', 'hoop-free', 'hoop-game');
+        const t = $('hoopBtn');
+        if (t) { t.setAttribute('aria-pressed', 'false'); t.textContent = 'Basketball (unavailable)'; t.title = "Basketball mode couldn't load. Plain chat works as normal."; }
+        if (ctlPainted) {                         // initHoopMode() got far enough to restyle the composer
+            if (!isBanLocked()) userInput.placeholder = origPlaceholder;
+            sendBtn.setAttribute('aria-label', 'Send'); sendBtn.title = '';
+        }
+        if (hoopPref()) appendMessage("Basketball mode couldn't load, so it's plain chat for now. Whatever ya typed is still in the box — hit Send when ready.", 'bot', null, false);
+        try { updateSendBtn(); } catch (e) {}
     }
-    window.toggleHoopMode = function () {
-        if (free) { setStatus("Yer in the bin, mate. Court stays open till the clock runs out."); return; }
-        if (on && armed) unarm(true);                       // never swallow something already typed
-        on = !on;
-        try { localStorage.setItem(HOOP_KEY, on ? 'on' : 'off'); } catch (e) {}
-        renderMode();
-        if (on) { openCourt(); }
-        else { stopLoop(); hideSay(); appendMessage("Back to plain old chat, mate.", 'bot', null, false); }
-    };
-    /* OK / Enter: load the ball instead of sending. Everything else about the composer is untouched. */
     window.handleSend = function () {
-        if (!on || isBanLocked()) return origSend();          // banned: Roo talks back, the ball stays empty
-        if (armed) { setStatus('One ball at a time, mate. Shoot it, or hit Edit text.'); return; }
-        const t = userInput.value.trim();
-        if (!t) return;
-        unlockSound();
-        arm(t);
+        if (status === 'ready') return ctl.handleSend();
+        if (status === 'loading' && hoopPref() && !isBanLocked()) return;   // text stays put, nothing is sent later
+        return origSend();                                                   // failed, off or banned: the page's own path
     };
-
-    /* ---------- court open / arm / unarm ---------- */
-    function openCourt() {
-        reduced = (typeof _frReduced === 'function') ? _frReduced() : window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        document.body.classList.toggle('hoop-reduced', reduced);
-        layout(); resetBall();
-        setStatus(reduced ? 'Type your reminder below, then hit OK.' : 'Type your reminder below, then hit OK to load the ball.');
-        draw(); startLoop();
-    }
-    function arm(t) {
-        armed = true; text = t; document.body.classList.add('hoop-armed');
-        userInput.value = ''; updateSendBtn();                 // the text is on the ball now
-        resetBall(); pop = 0;
-        btnSkip.disabled = false; btnEdit.disabled = false; btnShoot.disabled = reduced;
-        if (reduced) {
-            btnSkip.textContent = 'Confirm and save'; btnSkip.setAttribute('aria-label', 'Confirm and save'); btnSkip.classList.add('primary');
-            setStatus('Reduced motion is on, so there is nothing to throw. Confirm to save it.');
-            btnSkip.focus();
-        } else {
-            btnSkip.textContent = 'Just save it'; btnSkip.setAttribute('aria-label', 'Save without shooting'); btnSkip.classList.remove('primary');
-            setStatus('Drag the ball back and let go. Space shoots for you.');
-            stage.focus({ preventScroll: true });
-        }
-        sfx('tap'); startLoop();
-    }
-    /* take the ball away. giveBack = put the words back in the input (cancel), false = they were saved */
-    function unarm(giveBack) {
-        if (giveBack && text) { userInput.value = text; updateSendBtn(); }
-        armed = false; text = ''; document.body.classList.remove('hoop-armed');
-        btnShoot.disabled = btnSkip.disabled = btnEdit.disabled = true;
-        resetBall();
-        setStatus(giveBack ? 'Righto, your words are back in the box.' : 'Type your next reminder below, then hit OK.');
-        startLoop();
-    }
-    function commit() {
-        if (!armed) return;
-        if (free || isBanLocked()) return;                  // FREE PLAY / ban: a score sends nothing
-        const t = text;
-        unarm(false);
-        userInput.value = t; updateSendBtn();                  // the page's own flow does the rest
-        origSend();
-    }
-
-    /* ---------- what Roo says, while the chat log is behind the court ---------- */
-    function showSay(txt, alarm) {
-        if (!on || !txt || quiet) return;
-        if (sayEl.classList.contains('alarm') && !alarm) return;   // a fired alarm stays put until the next real message
-        sayEl.textContent = txt; sayEl.classList.toggle('alarm', !!alarm); sayEl.classList.add('show');
-        if (!quiet) try { if (alarm) sayEl.scrollTop = 0; } catch (e) {}
-        clearTimeout(sayTimer);
-        if (!alarm) sayTimer = setTimeout(hideSay, 9000);   // a fired alarm stays until the next message
-    }
-    function hideSay() { sayEl.classList.remove('show'); }
-    new MutationObserver(muts => {
-        if (!on) return;
-        muts.forEach(m => m.addedNodes.forEach(n => {
-            if (n.nodeType !== 1) return;
-            if (n.classList.contains('remind-alert')) {      // an alarm fired: it must not be hidden behind the court
-                const task = n.querySelector('.alarm-task');
-                if (task) showSay('Alarm: ' + task.innerText.trim(), true);
-                return;
-            }
-            if (!n.classList.contains('bot')) return;
-            const msg = n.querySelector('.msg');
-            const t = msg && msg.innerText.trim();
-            if (t) showSay(t);
-        }));
-    }).observe(chatBox, { childList: true });
-
-    /* ---------- layout: everything is relative to the stage, so it fits any screen ---------- */
-    function layout() {
-        W = stage.clientWidth; H = stage.clientHeight;
-        if (!W || !H) return;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
-        cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-        g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        R = clamp(Math.min(W * 0.05, H * 0.045), 12, 21);
-        rimY = H * 0.30; rimW = R * 4.4;                     // opening is ~2.2 ball widths: forgiving, like an arcade hoop
-        RL = { x: W * 0.50, y: rimY }; RR = { x: RL.x + rimW, y: rimY };
-        board = { x: RR.x + 3, y0: rimY - H * 0.20, y1: rimY + R * 0.7, w: 8 };
-        S = { x: Math.max(R + 12, W * 0.17), y: H * 0.60 };
-        floorY = H - R - 6;
-        G = H * 2.1;
-        vAuto = lob(S);                                      // the auto-throw (Space / "Shoot for me")
-        maxPull = clamp((floorY - S.y) * 0.95, 48, 150);   // the drag stays inside the court
-        /* Power curve: a pull of ~62% of the maximum, aimed the way the shot wants to go, IS the perfect shot.
-           The ball leaves from the PULLED point, not from the rack, and that point depends on the direction,
-           which depends on the shot: four passes settle it. */
-        const l0 = maxPull * 0.62;
-        let v0 = vAuto, pull = { x: 0, y: 0 };
-        for (let i = 0; i < 4; i++) {
-            const s = Math.hypot(v0.vx, v0.vy);
-            pull = { x: -v0.vx / s * l0, y: -v0.vy / s * l0 };
-            v0 = lob({ x: S.x + pull.x, y: S.y + pull.y });
-        }
-        K = Math.hypot(v0.vx, v0.vy) / l0;
-    }
-    /* where the ball waits: the rack, or resting in the net when there is nothing to throw */
-    function rest() { return (reduced && armed) ? { x: (RL.x + RR.x) / 2, y: rimY + R * 1.1 } : { x: S.x, y: S.y }; }
-    function resetBall() {
-        const r = rest();
-        anchor = { x: r.x, y: r.y }; autoFetch = false;
-        b.x = b.px = r.x; b.y = b.py = r.y; b.vx = b.vy = 0; b.rot = 0;
-        parts = []; pulse = -1; drag = null; stage.classList.remove('dragging');
-        state = (armed || free) ? 'aim' : 'idle';       // FREE PLAY: a ball to throw with no prompt on it
-    }
-
-    /* ---------- aiming ---------- */
-    /* a lob from point P that drops through the middle of the rim (apex 16% of the court above it) */
-    function lob(P) {
-        const cx = (RL.x + RR.x) / 2, hAbove = H * 0.16;
-        const vy0 = -Math.sqrt(2 * G * (P.y - (rimY - hAbove)));
-        const T = -vy0 / G + Math.sqrt(2 * hAbove / G);
-        return { vx: (cx - P.x) / T, vy: vy0 };
-    }
-    function rimCross(x, y, vx, vy) {                  // where a free flight crosses the rim plane, falling
-        const disc = vy * vy - 2 * G * (y - rimY);
-        if (disc < 0) return null;
-        const t = (-vy + Math.sqrt(disc)) / G;
-        return t > 0 ? { t, x: x + vx * t } : null;
-    }
-    function launchVel(pullX, pullY) {
-        let vx = -pullX * K, vy = -pullY * K;
-        const from = { x: anchor.x + pullX, y: anchor.y + pullY };
-        const c = rimCross(from.x, from.y, vx, vy), mid = (RL.x + RR.x) / 2;
-        const ideal = from.y > rimY - H * 0.16 + 1 ? lob(from) : null;     // the perfect shot from where it is now
-        // assist: an upward shot (at least 40% of the perfect power) that lands within ~5 rim widths of the middle
-        // gets 90% of the way pulled in. The dotted preview uses this same function, so it shows the real path.
-        if (c && ideal && vy < ideal.vy * 0.4 && Math.abs(c.x - mid) < rimW * 5) vx -= ((c.x - mid) / c.t) * 0.9;
-        return { vx, vy };
-    }
-    function moveBall(p) {
-        let dx = p.x - anchor.x, dy = p.y - anchor.y; const len = Math.hypot(dx, dy);
-        if (len > maxPull) { dx *= maxPull / len; dy *= maxPull / len; }
-        b.x = clamp(anchor.x + dx, R, W - R); b.y = Math.min(anchor.y + dy, floorY);
-    }
-    function release() {
-        stage.classList.remove('dragging');
-        const px = b.x - anchor.x, py = b.y - anchor.y;
-        if (Math.hypot(px, py) < 16) { b.x = anchor.x; b.y = anchor.y; state = 'aim'; setStatus('Pull the ball back further, then let go.'); return; }
-        const v = launchVel(px, py);
-        shoot(v.vx, v.vy);
-    }
-    function shoot(vx, vy) {
-        b.vx = vx; b.vy = vy; b.px = b.x; b.py = b.y; flyT = 0; state = 'fly';
-        setStatus('…'); startLoop();
-    }
-    function autoThrow() {
-        if (free && reduced) return freeHaveAGo();          // nothing to watch: one button, one result
-        if ((!armed && !free) || reduced || state !== 'aim') return;
-        if (Math.hypot(b.x - S.x, b.y - S.y) > 2) {          // fetch it back first: a lob from the rack always drops in
-            autoFetch = true; retFrom = { x: b.x, y: b.y }; retT = 0; state = 'return';
-            setStatus('Righto, give it here…'); startLoop(); return;
-        }
-        anchor = { x: S.x, y: S.y };
-        shoot(vAuto.vx, vAuto.vy);
-        setStatus('Here goes nothing…');
-    }
-
-    /* ---------- physics ---------- */
-    function hitCircle(c, rad, e) {
-        const dx = b.x - c.x, dy = b.y - c.y, d = Math.hypot(dx, dy), min = R + rad;
-        if (d >= min || d === 0) return;
-        const nx = dx / d, ny = dy / d;
-        b.x = c.x + nx * min; b.y = c.y + ny * min;
-        const vn = b.vx * nx + b.vy * ny;
-        if (vn < 0) {
-            b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
-            b.vx *= 0.985;
-            if (-vn > 90) hitSound('rim');
-        }
-    }
-    function hitBoard() {
-        const x0 = board.x, x1 = board.x + board.w, y0 = board.y0, y1 = board.y1;
-        const cx = clamp(b.x, x0, x1), cy = clamp(b.y, y0, y1), dx = b.x - cx, dy = b.y - cy, d = Math.hypot(dx, dy);
-        if (d >= R) return;
-        let nx, ny;
-        if (d === 0) { nx = -1; ny = 0; } else { nx = dx / d; ny = dy / d; }
-        b.x = cx + nx * R; b.y = cy + ny * R;
-        const vn = b.vx * nx + b.vy * ny;
-        if (vn < 0) { b.vx -= 1.5 * vn * nx; b.vy -= 1.5 * vn * ny; if (-vn > 90) hitSound('bounce'); }
-    }
-    function hitSound(n) {
-        const now = performance.now();
-        if (now - lastHit < 90) return;
-        lastHit = now; sfx(n);
-    }
-    function physics(h) {
-        b.px = b.x; b.py = b.y;
-        b.vy += G * h;
-        b.x += b.vx * h; b.y += b.vy * h;
-        b.rot += (b.vx * h) / R;
-        if (b.x < R) { b.x = R; b.vx = Math.abs(b.vx) * 0.7; }
-        if (b.x > W - R) { b.x = W - R; b.vx = -Math.abs(b.vx) * 0.7; }
-        // no ceiling: a big lob is allowed to leave the top of the court and drop back in
-        if (b.y >= floorY) {
-            b.y = floorY;
-            if (b.vy > 0) {
-                if (b.vy > 80) hitSound('bounce');
-                b.vy = -b.vy * 0.6; b.vx *= 0.92;
-                if (Math.abs(b.vy) < 40) b.vy = 0;
-            }
-            b.vx *= 1 - 2.4 * h;                             // rolling friction, so it comes to rest on its own
-            if (Math.abs(b.vx) < 9) b.vx = 0;
-        }
-        hitCircle(RL, 4, 0.55); hitCircle(RR, 4, 0.55); hitBoard();
-        // the net slows the ball down and swings with it
-        const inNet = b.y > rimY && b.y < rimY + R * 3 && b.x > RL.x && b.x < RR.x;
-        if (inNet) { b.vx *= 1 - 3 * h; b.vy *= 1 - 1.1 * h; net.vx += (b.vx * 0.5 + (b.x - (RL.x + RR.x) / 2) * 6) * h * 6; net.vy += 260 * h; }
-        settleNet(h);
-        // score: falling through the rim, between its two ends
-        if (state === 'fly' && b.py < rimY && b.y >= rimY && b.vy > 0) {
-            const f = (rimY - b.py) / (b.y - b.py), xc = b.px + (b.x - b.px) * f;
-            if (xc > RL.x + 2 && xc < RR.x - 2) score();
-        }
-    }
-    function settleNet(h) {
-        net.vx += (-150 * net.x - 7 * net.vx) * h; net.x += net.vx * h;
-        net.vy += (-150 * net.y - 7 * net.vy) * h; net.y += net.vy * h;
-    }
-    function burst() {
-        for (let i = 0; i < 46; i++) {
-            const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.5, sp = 160 + Math.random() * 360;
-            parts.push({ x: (RL.x + RR.x) / 2, y: rimY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.5 + Math.random() * 0.5,
-                         s: 4 + Math.random() * 4, r: Math.random() * 6, vr: (Math.random() - 0.5) * 12, c: ['#D9A441', '#F4D48A', '#EEE7D2', '#E8743B'][i % 4] });
-        }
-    }
-    function score() {
-        state = 'scored'; scoreT = 0; pulse = 0;
-        net.vy += 380; net.vx += b.vx * 0.4;
-        burst();
-        sfx('swish'); if (!quiet) setTimeout(() => sfx('achievement'), 160);
-        if (free) {                                         // FREE PLAY: swish + confetti + a line, and that is all
-            showSay(pickLine('hoopFreeScore', FREE_SCORE_LINES));
-            setStatus(pick(['Swish! Nothing sent, nothing saved.', 'In it goes. Still in the bin, mate.', 'Clean. Clock keeps tickin\' though.']));
-            return;
-        }
-        setStatus(pick(['Nothing but net! Locking it in…', 'Swish! Saving that one…', 'Buckets! Setting it now…']));
-    }
-    /* a miss leaves the ball where it stopped: the next shot is taken from there */
-    function missed() {
-        state = 'aim';
-        anchor = { x: clamp(b.x, R, W - R), y: b.y };
-        b.x = anchor.x;
-        showSay(free ? pickLine('hoopFreeMiss', FREE_MISS_LINES) : pickLine('hoopMiss', MISS_LINES));
-        setStatus(free ? "Ball's live where it lies. Have another crack."
-                       : "Ball's live where it lies. Shoot from there, or let me fetch it.");
-    }
-
-    function update(dt) {
-        const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n;
-        if (state === 'fly' || state === 'scored') {
-            for (let i = 0; i < n; i++) physics(h);
-            if (state === 'fly') {
-                flyT += dt;
-                if (b.y >= floorY - 0.5 && b.vx === 0 && b.vy === 0) missed();
-                else if (flyT > 9) { b.y = floorY; b.vx = b.vy = 0; missed(); }   // safety net, should never fire
-            } else {
-                scoreT += dt;
-                if (free) {                                 // FREE PLAY: back to the rack, play on
-                    if (scoreT > 0.95) { resetBall(); pop = 0; setStatus("Rack's loaded. Go again, mate."); }
-                } else if (scoreT > 1.3) commit();
-            }
-        } else {
-            settleNet(dt);
-        }
-        if (state === 'return') {                            // only used by "Shoot for me", to fetch the ball back
-            retT += dt / 0.4;
-            const e = 1 - Math.pow(1 - Math.min(retT, 1), 3);
-            b.x = retFrom.x + (S.x - retFrom.x) * e; b.y = retFrom.y + (S.y - retFrom.y) * e;
-            if (retT >= 1) {
-                b.x = S.x; b.y = S.y; b.vx = b.vy = 0; anchor = { x: S.x, y: S.y }; state = 'aim';
-                if (autoFetch) { autoFetch = false; shoot(vAuto.vx, vAuto.vy); setStatus('Here goes nothing…'); }
-                else setStatus('Drag the ball back and let go. Space shoots for you.');
-            }
-        }
-        if (pulse >= 0) { pulse += dt; if (pulse > 0.8) pulse = -1; }
-        if (pop >= 0) { pop += dt; if (pop > 0.3) pop = -1; }
-        for (let i = parts.length - 1; i >= 0; i--) {
-            const p = parts[i]; p.vy += G * 0.55 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.life -= dt;
-            if (p.life <= 0 || p.y > H + 20) parts.splice(i, 1);
-        }
-    }
-    /* the loop idles when nothing is moving: a still court costs nothing */
-    function busy() {
-        return state === 'fly' || state === 'scored' || state === 'return' || state === 'drag' ||
-               parts.length > 0 || pulse >= 0 || pop >= 0 ||
-               Math.abs(net.x) + Math.abs(net.y) + Math.abs(net.vx) + Math.abs(net.vy) > 0.4;
-    }
-
-    /* ---------- drawing ---------- */
-    function labelText(max) {
-        let s = text;
-        g.font = '600 12px "Be Vietnam Pro", system-ui, sans-serif';
-        if (g.measureText(s).width <= max) return s;
-        while (s.length > 1 && g.measureText(s + '…').width > max) s = s.slice(0, -1);
-        return s.trimEnd() + '…';
-    }
-    function drawPreview() {
-        /* the ball launches from the PULLED point relative to `anchor`, which moves with the ball after a
-           miss; launchVel already used anchor, so the preview has to as well or it lies after the first miss */
-        const px = b.x - anchor.x, py = b.y - anchor.y;
-        if (Math.hypot(px, py) < 16) return;
-        const v = launchVel(px, py);
-        g.fillStyle = 'rgba(232, 116, 59, .85)';
-        for (let i = 1; i <= 22; i++) {
-            const t = i * 0.055, x = b.x + v.vx * t, y = b.y + v.vy * t + 0.5 * G * t * t;
-            if (y > H || x < 0 || x > W) break;
-            g.globalAlpha = 1 - i / 28;
-            g.beginPath(); g.arc(x, y, Math.max(1.6, 3.4 - i * 0.07), 0, 6.283); g.fill();
-        }
-        g.globalAlpha = 1;
-    }
-    function drawBoardAndRim(front) {
-        if (!front) {
-            g.fillStyle = '#EEE7D2'; g.strokeStyle = '#D9A441'; g.lineWidth = 2;
-            g.beginPath();
-            if (g.roundRect) g.roundRect(board.x, board.y0, board.w, board.y1 - board.y0, 3); else g.rect(board.x, board.y0, board.w, board.y1 - board.y0);
-            g.fill(); g.stroke();
-            g.fillStyle = 'rgba(217,164,65,.9)'; g.fillRect(board.x - 6, rimY - 3, 8, 6);          // bracket
-        } else {
-            g.lineCap = 'round'; g.strokeStyle = '#D9A441'; g.lineWidth = 5;
-            g.beginPath(); g.moveTo(RL.x, rimY); g.lineTo(RR.x, rimY); g.stroke();
-            g.strokeStyle = '#F4D48A'; g.lineWidth = 1.4;
-            g.beginPath(); g.moveTo(RL.x + 2, rimY - 1.2); g.lineTo(RR.x - 2, rimY - 1.2); g.stroke();
-            g.fillStyle = '#B9822D'; g.beginPath(); g.arc(RL.x, rimY, 4, 0, 6.283); g.fill();
-        }
-    }
-    function drawNet() {
-        const tl = RL.x + 2, tr = RR.x - 2, ty = rimY + 2, depth = R * 2.6 + net.y * 0.5, N = 6;
-        const bh = (tr - tl) * 0.3, bc = (tl + tr) / 2 + net.x * 0.6, by = ty + depth;
-        const strand = [];
-        for (let i = 0; i <= N; i++) {
-            const u = i / N, x0 = tl + (tr - tl) * u, x1 = bc - bh + 2 * bh * u;
-            strand.push({ x0, x1, cx: (x0 + x1) / 2 + net.x * 0.4, cy: ty + depth * 0.5 });
-        }
-        const q = (s, f) => ({ x: (1 - f) * (1 - f) * s.x0 + 2 * (1 - f) * f * s.cx + f * f * s.x1, y: (1 - f) * (1 - f) * ty + 2 * (1 - f) * f * s.cy + f * f * by });
-        g.strokeStyle = 'rgba(238,231,210,.78)'; g.lineWidth = 1.3; g.lineCap = 'round';
-        strand.forEach(s => { g.beginPath(); g.moveTo(s.x0, ty); g.quadraticCurveTo(s.cx, s.cy, s.x1, by); g.stroke(); });
-        for (let j = 1; j <= 3; j++) {
-            const f = j / 4; g.beginPath();
-            strand.forEach((s, i) => { const p = q(s, f + (i % 2 ? 0.06 : 0)); if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); });
-            g.stroke();
-        }
-        g.beginPath(); strand.forEach((s, i) => { if (i) g.lineTo(s.x1, by); else g.moveTo(s.x1, by); }); g.stroke();
-    }
-    function drawBall(scale) {
-        const r = R * scale, lift = clamp((floorY - b.y) / H, 0, 1);
-        g.fillStyle = 'rgba(0,0,0,' + (0.3 - lift * 0.22) + ')';
-        g.beginPath(); g.ellipse(b.x, H - 8, r * (1 - lift * 0.5), r * 0.22, 0, 0, 6.283); g.fill();
-        g.save(); g.translate(b.x, b.y); g.rotate(b.rot);
-        g.beginPath(); g.arc(0, 0, r, 0, 6.283); g.clip();
-        const gr = g.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r * 1.1);
-        gr.addColorStop(0, '#F59A55'); gr.addColorStop(0.6, '#E0702B'); gr.addColorStop(1, '#B24E14');
-        g.fillStyle = gr; g.fillRect(-r, -r, r * 2, r * 2);
-        g.strokeStyle = 'rgba(40,16,4,.8)'; g.lineWidth = Math.max(1.3, r * 0.09);
-        g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.moveTo(0, -r); g.lineTo(0, r); g.stroke();
-        g.beginPath(); g.arc(-r * 1.3, 0, r * 1.02, -1.1, 1.1); g.stroke();
-        g.beginPath(); g.arc(r * 1.3, 0, r * 1.02, Math.PI - 1.1, Math.PI + 1.1); g.stroke();
-        g.restore();
-        g.strokeStyle = 'rgba(40,16,4,.55)'; g.lineWidth = 1; g.beginPath(); g.arc(b.x, b.y, r - 0.5, 0, 6.283); g.stroke();
-    }
-    function drawLabel() {
-        const max = Math.min(W - 24, 210), s = labelText(max - 20);
-        const w = g.measureText(s).width + 20, h = 22;
-        const x = clamp(b.x, w / 2 + 6, W - w / 2 - 6), y = Math.max(h / 2 + 6, b.y - R - 16);
-        g.fillStyle = 'rgba(15,36,39,.92)'; g.strokeStyle = 'rgba(217,164,65,.8)'; g.lineWidth = 1.2;
-        g.beginPath();
-        if (g.roundRect) g.roundRect(x - w / 2, y - h / 2, w, h, 11); else g.rect(x - w / 2, y - h / 2, w, h);
-        g.fill(); g.stroke();
-        g.fillStyle = '#EEE7D2'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, x, y + 0.5);
-    }
-    function drawEmptySpot() {                       // the rack the ball comes from, before there is a ball
-        g.setLineDash([5, 5]); g.strokeStyle = 'rgba(217,164,65,.45)'; g.lineWidth = 2;
-        g.beginPath(); g.arc(S.x, S.y, R + 4, 0, 6.283); g.stroke(); g.setLineDash([]);
-        g.fillStyle = 'rgba(141,162,158,.9)'; g.font = '600 12px "Be Vietnam Pro", system-ui, sans-serif';
-        g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.fillText('Your reminder lands here', clamp(S.x, 96, W - 96), S.y + R + 24);
-    }
-    function draw() {
-        if (!W || !H) return;
-        g.clearRect(0, 0, W, H);
-        g.strokeStyle = 'rgba(238,231,210,.10)'; g.lineWidth = 1; g.beginPath(); g.moveTo(10, H - 8); g.lineTo(W - 10, H - 8); g.stroke();
-        drawBoardAndRim(false);
-        if (state === 'drag') {                             // the band and the dotted path
-            g.strokeStyle = 'rgba(217,164,65,.55)'; g.lineWidth = 3; g.lineCap = 'round';
-            g.beginPath(); g.moveTo(anchor.x, anchor.y); g.lineTo(b.x, b.y); g.stroke();
-            drawPreview();
-        }
-        if (state === 'idle') drawEmptySpot();
-        else {
-            if (state === 'aim' || state === 'drag') { g.strokeStyle = 'rgba(217,164,65,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(anchor.x, anchor.y, R + 5, 0, 6.283); g.stroke(); }
-            drawBall(pop >= 0 ? 0.2 + 0.8 * (1 - Math.pow(1 - pop / 0.3, 2)) : 1);
-        }
-        drawNet();
-        drawBoardAndRim(true);
-        if (pulse >= 0) {
-            const k = pulse / 0.8, cx = (RL.x + RR.x) / 2;
-            g.strokeStyle = 'rgba(244,212,138,' + (1 - k) + ')'; g.lineWidth = 3;
-            g.beginPath(); g.ellipse(cx, rimY, rimW * (0.5 + k * 0.9), rimW * (0.18 + k * 0.3), 0, 0, 6.283); g.stroke();
-        }
-        parts.forEach(p => { g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.globalAlpha = clamp(p.life, 0, 1); g.fillStyle = p.c; g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); g.restore(); });
-        if (armed && state !== 'scored') drawLabel();
-    }
-
-    /* ---------- loop: only while the mode is on, the tab is visible and something is moving ---------- */
-    function frame(now) {
-        raf = 0;
-        if (!on || document.hidden) return;
-        const dt = Math.min((now - lastT) / 1000, 1 / 20); lastT = now;
-        update(dt); draw();
-        if (busy()) raf = requestAnimationFrame(frame);
-    }
-    function startLoop() {
-        if (raf || !on || document.hidden) return;
-        if (!busy()) { draw(); return; }
-        lastT = performance.now(); raf = requestAnimationFrame(frame);
-    }
-    function stopLoop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) stopLoop(); else if (on) { draw(); startLoop(); } });
-
-    /* ---------- buttons ---------- */
-    btnShoot.addEventListener('click', autoThrow);
-    btnSkip.addEventListener('click', () => { if (armed) commit(); });
-    btnEdit.addEventListener('click', () => { if (armed) { unarm(true); userInput.focus(); } });
-
-    /* ---------- input: Pointer Events (mouse and touch share this), keyboard ---------- */
-    const local = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) }; };
-    cv.addEventListener('pointerdown', e => {
-        if ((!armed && !free) || reduced || state !== 'aim') return;
-        const p = local(e);
-        if (Math.hypot(p.x - b.x, p.y - b.y) > R * 2.4) return;
-        e.preventDefault();
-        try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-        drag = e.pointerId; state = 'drag'; stage.classList.add('dragging'); moveBall(p);
-        setStatus('Pull back, aim along the dots, let go.'); startLoop();
-    });
-    cv.addEventListener('pointermove', e => { if (state === 'drag' && e.pointerId === drag) { e.preventDefault(); moveBall(local(e)); } });
-    cv.addEventListener('pointerup', e => { if (state === 'drag' && e.pointerId === drag) { drag = null; release(); } });
-    cv.addEventListener('pointercancel', e => {
-        if (state === 'drag' && e.pointerId === drag) { drag = null; stage.classList.remove('dragging'); b.x = S.x; b.y = S.y; state = 'aim'; }
-    });
-    stage.addEventListener('keydown', e => {
-        if (!on) return;
-        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && (armed || free) && state === 'aim') { e.preventDefault(); autoThrow(); }
-    });
-    court.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && armed) { e.preventDefault(); e.stopPropagation(); unarm(true); userInput.focus(); }
-    });
-    userInput.addEventListener('keydown', e => {
-        if (on && e.key === 'Escape' && armed) { e.preventDefault(); unarm(true); }
-    });
-
-    /* ---------- start ---------- */
-    renderMode();
-    function onResize() {
-        if (!on) return;
-        const w = W, h = H, fy = floorY, a = { x: anchor.x, y: anchor.y };
-        layout();
-        if (w === W && h === H) { draw(); return; }
-        if (!armed || reduced || state === 'idle') resetBall();
-        else if (state === 'aim') {                          // a resting ball keeps its place on the new court
-            anchor.x = clamp(a.x * (W / w), R, W - R);
-            anchor.y = Math.abs(a.y - fy) < 2 ? floorY : clamp(a.y * (H / h), R, floorY);
-            b.x = anchor.x; b.y = anchor.y; b.vx = b.vy = 0;
-        }
-        draw();
-    }
-    if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
-    else window.addEventListener('resize', onResize);
-    if (on) requestAnimationFrame(() => openCourt());
-
-    /* ---------- FREE PLAY while banned ----------
-       The ban forces the court on so there is something to do while the clock runs down. The ball
-       carries NO prompt label, shots are unlimited, and no code path can reach POST /reminder: commit()
-       refuses, and the chat composer is locked by the ban block anyway.
-       `mate_hoop_mode` is NOT written during the ban; the user's own choice is parked in
-       sessionStorage `fr_hoop_prev` and the court is forced with the `free` flag instead. */
-    const HOOP_PREV_KEY = 'fr_hoop_prev';
-    /* reduced motion: no flight to watch, so one button gives a random result plus a matching line */
-    function freeHaveAGo() {
-        if (!free) return;
-        if (Math.random() < 0.5) {
-            pulse = 0; net.vy += 380; burst(); sfx('swish');
-            showSay(pickLine('hoopFreeScore', FREE_SCORE_LINES));
-            setStatus('Swish. Nothing sent, nothing saved.');
-        } else {
-            showSay(pickLine('hoopFreeMiss', FREE_MISS_LINES));
-            setStatus('Off the rim. Have another go.');
-        }
-        startLoop();
-    }
-    function enterFree() {
-        if (free) return;
-        if (armed) unarm(true);                             // never swallow something already typed
-        try { sessionStorage.setItem(HOOP_PREV_KEY, on ? 'on' : 'off'); } catch (e) {}
-        free = true;
-        document.body.classList.add('hoop-free');
-        if (!on) { on = true; renderMode(); }               // forced for the ban, deliberately NOT saved
-        btnSkip.disabled = true; btnEdit.disabled = true;
-        openCourt();                                        // also re-reads reduced motion and re-lays out
-        btnShoot.disabled = false;
-        btnShoot.textContent = reduced ? 'Have a go' : 'Shoot for me';
-        setStatus(reduced
-            ? 'Yer in the bin, mate. Hit Have a go as often as ya like — nothing gets sent.'
-            : 'Yer in the bin, mate. Free throws till the clock runs out — nothing gets sent.');
-        showSay("Nothin' else to do, so have a shot. Unlimited goes, mate.");
-    }
-    function leaveFree() {
-        if (!free) return;
-        free = false;
-        document.body.classList.remove('hoop-free');
-        btnShoot.textContent = 'Shoot for me';
-        /* Decision (stated in PROJECT_PLAN): the court STAYS on after the ban and goes back to being the
-           real sending mechanism, so the preference is written now rather than restored from fr_hoop_prev
-           (which is kept, so the old value is never lost). */
-        if (!on) on = true;
-        try { localStorage.setItem(HOOP_KEY, 'on'); } catch (e) {}
-        renderMode();
-        resetBall();                                        // the free-play ball / anchor must not leak through
-        btnShoot.disabled = true; btnSkip.disabled = true; btnEdit.disabled = true;
-        openCourt();
-        setStatus(reduced ? 'Yer out. Type your reminder below, then hit OK.'
-                          : 'Yer out. Type your reminder below, then hit OK to load the ball.');
-        showSay("Righto, yer out. Court's live — sink one and it sends.");
-    }
-    document.addEventListener('fr-ban', e => { if (e.detail && e.detail.active) enterFree(); else leaveFree(); });
-    if (isBanLocked()) enterFree();                         // already painted from cache before this ran
-
-    /* ---------- test hook: run one shot through the real physics, no drawing or sound ---------- */
-    function trial(px, py) {
-        const keep = { b: Object.assign({}, b), net: Object.assign({}, net), state, flyT, parts, pulse, anchor };
-        quiet = true; parts = [];
-        anchor = { x: S.x, y: S.y };
-        b.x = S.x + px; b.y = S.y + py; b.px = b.x; b.py = b.y; b.rot = 0;
-        const v = launchVel(px, py); b.vx = v.vx; b.vy = v.vy; state = 'fly'; flyT = 0; net.x = net.vx = net.y = net.vy = 0;
-        for (let i = 0; i < 900 && state === 'fly'; i++) physics(1 / 120);
-        const hit = state === 'scored';
-        Object.assign(b, keep.b); Object.assign(net, keep.net); state = keep.state; flyT = keep.flyT; parts = keep.parts; pulse = keep.pulse; anchor = keep.anchor; quiet = false;
-        return hit;
-    }
-    window.__hoop = { trial, get state() { return state; }, get armed() { return armed; }, get on() { return on; }, get looping() { return raf !== 0; },
-                      ball: b, auto: () => vAuto, anchor: () => anchor, misses: () => MISS_LINES.length,
-                      get free() { return free; }, freeMisses: () => FREE_MISS_LINES.length,
-                      freeScores: () => FREE_SCORE_LINES.length, haveAGo: freeHaveAGo,
-                      layout: () => ({ W, H, R, rimY, S, RL, RR, K, maxPull, G }) };
+    window.toggleHoopMode = function () {
+        if (status === 'ready') return ctl.toggle();
+        if (status === 'failed') appendMessage("Basketball mode isn't available right now. Reload to try again.", 'bot', null, false);
+    };
+    window.__hoopLoad = () => status;
+    import('./js/basketball/classic/hoopMode.js')
+        .then(m => { ctlPainted = true; ctl = m.initHoopMode(host); status = 'ready'; })
+        .catch(fallBack);
 })();
 </script>
 <!-- ===== end HOOP MODE script ===== -->

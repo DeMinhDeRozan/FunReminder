@@ -9,7 +9,9 @@ Every prompt-sending POST is counted; the whole point is that while banned the c
 import json, re, subprocess, sys, threading, http.server, functools, os, time
 from playwright.sync_api import sync_playwright
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
+ROOT = os.environ.get('FR_WEB_ROOT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
+if not os.path.isdir(ROOT):   # no tools/web link: serve the real web/ folder next to tools/
+    ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web')
 PORT = 8731
 BASE = 'http://127.0.0.1:%d/index.html' % PORT
 API = '**/Production/reminder'
@@ -39,9 +41,19 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # Phase 09: the default listen backlog (5) overflows on Windows when Chrome opens a burst of connections
+    # (HTTP/1.0: one per module); the extra ones are refused or reset (WinError 10061/10054) and a dynamic
+    # import fails with "Failed to fetch dynamically imported module". 128 holds every burst we make.
+    request_queue_size = 128
+    daemon_threads = True
+    # Windows SO_REUSEADDR would let a second, stale test server share the port and take some connections
+    allow_reuse_address = os.name != 'nt'
+
+
 def serve():
     h = functools.partial(Quiet, directory=ROOT)
-    srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), h)
+    srv = Server(('127.0.0.1', PORT), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -132,6 +144,9 @@ def new_page(ctx, stub, *, signed_in=True, banned_cache=None, reduced=False, vie
     errs = []
     page.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
     page.on('pageerror', lambda e: errs.append('PAGEERROR: ' + str(e)))
+    # Phase 09: a failed request to the local test server is a real failure, never an ignorable net::ERR line
+    page.on('requestfailed', lambda r: errs.append('LOCAL REQUEST FAILED %s (%s)' % (
+        r.url, str(r.failure).replace('net::', ''))) if r.url.startswith('http://127.0.0.1:') and r.failure and 'ERR_ABORTED' not in str(r.failure) else None)
     page.errs = errs
     stub.wire(page)
     if clock_at is not None:
@@ -397,7 +412,11 @@ def drag_miss(page):
         page.mouse.move(geo['bx'] + geo['dx'] * k / 4, geo['by'] + geo['dy'] * k / 4)
         page.wait_for_timeout(12)
     page.mouse.up()
-    page.wait_for_timeout(2600)
+    # wait for the court to hand the ball back (bounded pickup: result + <= 2 s) instead of a fixed 2.6 s, which
+    # assumed where this weak pull used to land (Phase 04 pull mapping lands it nearer the hoop: aim at ~2.3-2.9 s)
+    page.wait_for_timeout(1200)
+    page.wait_for_function("['aim', 'idle', 'scored'].includes(window.__hoop.state)", timeout=8000)
+    page.wait_for_timeout(200)
 
 
 # ---------------------------------------------------------------- (c) free play

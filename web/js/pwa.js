@@ -9,8 +9,11 @@ export function initPwa() {
     if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !new URLSearchParams(location.search).has('sw')) return;
 
     let reloading = false;
+    // The first install claims an uncontrolled page: nothing changed version, so don't reload it (that would
+    // throw away a half-typed reminder or a shot in flight). Only an UPDATE the user accepted reloads.
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloading) return;
+        if (reloading || !hadController) return;
         reloading = true;
         location.reload();
     });
