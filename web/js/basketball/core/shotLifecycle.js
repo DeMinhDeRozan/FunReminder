@@ -6,7 +6,7 @@
  * the frame rate. Events (synchronous, payloads frozen):
  *   shot:takeoff { attemptId, style } and shot:takeoff-cancel { attemptId } are pre-release
  *   drive cues only. Neither reserves a release ID or creates a scoring attempt.
- *   Immersive drives optionally carry finish ('layup' or 'dunk') on release and result.
+ *   Immersive drives optionally carry finish ('layup', 'dunk' or 'rim_out') on release and result.
  *   The scorer still decides kind (including bank) and the takeoff category still decides points.
  *   'shot:release' { releaseId, positionId, v0, w0, assistUsed, t }
  *   'ball:contact' { releaseId, surface, kind, speed, t, point, normal }   (point/normal: frozen, Phase 07 diagnostics)
@@ -60,6 +60,7 @@ export function createShotLifecycle(opts = {}) {
             listeners.get(type).add(fn);
             return () => listeners.get(type).delete(fn);
         },
+        dribble(speed) { emit('ball:dribble', { speed }); },
         takeoff(attemptId, style) { emit('shot:takeoff', { attemptId, style }); },
         cancelTakeoff(attemptId) { emit('shot:takeoff-cancel', { attemptId }); },
         release, frame, resolveNow
@@ -152,8 +153,8 @@ export function createShotLifecycle(opts = {}) {
             if (pos.id != null && typeof pos.id !== 'string') throw new Error('release: position id must be a string');
         }
         // scoring metadata is captured NOW, before anything is superseded, so publish() never reads the caller's object again
-        const finish = o.finish === 'dunk' || o.finish === 'layup' ? o.finish : undefined;
-        const style = finish || (o.style === 'fade' || o.style === 'face' ? o.style : 'jump');
+        const finish = ['dunk', 'rim_out', 'layup'].includes(o.finish) ? o.finish : undefined;
+        const style = finish === 'rim_out' ? 'dunk' : finish || (o.style === 'fade' || o.style === 'face' ? o.style : 'jump');
         const meta = Object.freeze(pos
             ? { finish, style,
                 points: CATEGORIES[pos.category].points, positionId: pos.id ?? null,

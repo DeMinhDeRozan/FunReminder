@@ -14,6 +14,8 @@ tools/resource_importer/.staging/
 !README.md
 
 # --- AI / personal working files (not part of the product) ---
+.agents/
+skills-lock.json
 .claude/
 .codex/
 .gemini/
@@ -30,11 +32,14 @@ __pycache__/
 # --- local-only tools and design sources (not part of the product) ---
 # Resource importer launcher (Windows, runs only on this laptop; use: python tools\resource_importer\server.py)
 *.bat
-# design/basketball: only the source the current build uses is committed (tools/basketball/shots.json):
-# shooter_v8.glb -> tools/build_fadeaway_v9.py -> web/assets/models/basketball/shooter.glb.
-# The .blend files, the old versions, MP4s and HTML previews stay on this laptop.
-design/basketball/*
-!design/basketball/shooter_v8.glb
 
 # Phase 19: headless screenshots of tools/test_phase19.py (local evidence only)
 tools/basketball/preview/phase19-shots/
+
+# --- 2026-12-17 (DeMinh): the repo keeps only what the website needs ---
+# The site is web/ (synced to S3 by the deploy), plus README.md + asset/ (the GitHub page) and .github/.
+# Dev tools, tests and gates (tools/), model sources (design/, incl. shooter_v8.glb for tools/build_fadeaway_v9.py)
+# and the reference Lambda code (Lambda/, not the deployed code) stay on this laptop only: back them up yourself.
+tools/
+design/
+Lambda/

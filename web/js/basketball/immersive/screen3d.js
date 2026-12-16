@@ -1,10 +1,11 @@
-/* FunReminder Basketball V2 · immersive/screen3d.js (Phase 12). The Immersive 3D screen: its own container in the
- * court stage, laid out after the reference page (Comment/basketball-net.html): the WebGL canvas fills it (#gl), a
- * decorative HUD layer over it that lets every pointer through (#hud), and a frosted control panel in a corner
- * (#panel). Dark tone, the reference's accent. CSS is injected once and scoped to `.hoop3d`.
+/* FunReminder Basketball V2 · immersive/screen3d.js (Phase 12, Phase 21 UI cleanup).
+ * The Immersive 3D screen: its own container in the court stage, laid out after the reference page:
+ * the WebGL canvas fills it (#gl), a decorative HUD layer over it that lets every pointer through (#hud),
+ * and a frosted control panel in a corner (#panel). Dark tone, the reference's accent. CSS is injected once
+ * and scoped to `.hoop3d`.
  *
- * The page's own controls (mode, spot, level, graphics, stats, status line, Roo's line, the action buttons) are
- * MOVED in while the 3D screen is mounted and put back exactly where they were when it goes (adopt / restoreAll),
+ * The page's own controls (mode, spot, level, graphics, camera, stats, status line, Roo's line, the action buttons)
+ * are MOVED in while the 3D screen is mounted and put back exactly where they were when it goes (adopt / restoreAll),
  * so their listeners, values and ids stay the page's.
  *
  * Fullscreen: requestFullscreen() on this container, called straight from the button's click (a user gesture).
@@ -23,7 +24,7 @@ const COMPACT_CSS = `
   .hoop3d .h3-msg .court-say{max-height:28px;padding-top:3px;padding-bottom:3px}
 `;
 const CSS = `
-.hoop3d{--h3-bg:#040507;--h3-panel:rgba(14,16,20,.74);--h3-line:rgba(255,255,255,.09);--h3-text:#e9ecef;--h3-muted:#9aa3ad;--h3-accent:#ff7a2f;
+.hoop3d{--h3-bg:#040507;--h3-panel:rgba(14,16,20,.78);--h3-line:rgba(255,255,255,.1);--h3-text:#e9ecef;--h3-muted:#9aa3ad;--h3-accent:#ff7a2f;
   position:absolute;inset:0;background:var(--h3-bg);color:var(--h3-text);overflow:hidden;font:500 13px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   touch-action:none;user-select:none;-webkit-user-select:none;contain:layout paint;container:hoop-court / inline-size}
 .hoop3d *{box-sizing:border-box}
@@ -33,16 +34,21 @@ const CSS = `
 .hoop3d .h3-hud>*{pointer-events:none}
 .hoop3d .h3-stats{position:absolute;left:14px;top:12px;font:600 13px/1.25 system-ui,sans-serif;color:rgba(233,236,239,.92);text-shadow:0 1px 3px rgba(0,0,0,.8);
   font-variant-numeric:tabular-nums;white-space:nowrap}
-.hoop3d .h3-toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);background:rgba(10,14,20,.72);color:#e9eef5;font-size:13px;padding:5px 12px;border-radius:14px;pointer-events:none;opacity:0;transition:opacity .25s;z-index:6;white-space:nowrap}
+.hoop3d .h3-toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);background:rgba(10,14,20,.72);color:#e9eef5;font-size:13px;padding:5px 12px;border-radius:14px;pointer-events:none;opacity:0;transition:opacity .25s;z-index:7;white-space:nowrap}
 .hoop3d .h3-toast.on{opacity:1}
 .hoop3d .h3-cancel{position:absolute;pointer-events:none;width:0;height:0;z-index:5;display:none}
 .hoop3d .h3-cancel.on{display:block}
 .hoop3d .h3-cancel i{position:absolute;left:-26px;top:-26px;width:52px;height:52px;border-radius:50%;border:2px dashed rgba(255,255,255,.75);box-sizing:border-box}
 .hoop3d .h3-cancel b{position:absolute;left:-60px;top:30px;width:120px;text-align:center;font:600 11px/1.2 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000}
-.hoop3d .h3-credit{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);color:var(--h3-muted);font-size:10.5px;white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.85);pointer-events:auto;max-width:96%;overflow:hidden;text-overflow:ellipsis}
-.hoop3d .h3-credit[hidden]{display:none}
-.hoop3d .h3-credit a{color:inherit;text-decoration:underline}
-.hoop3d .h3-hint{position:absolute;top:12px;right:14px;color:var(--h3-muted);font-size:12px;text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.8);max-width:46%}
+.hoop3d .h3-hint{position:absolute;top:12px;right:12px;max-width:min(310px,calc(100% - 24px));padding:9px 12px;border-radius:12px;
+  background:rgba(14,16,20,.9);border:1px solid var(--h3-line);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  color:var(--h3-text);font-size:12px;line-height:1.45;text-align:left;z-index:6;pointer-events:auto;white-space:pre-line;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+.hoop3d .h3-hint[hidden]{display:none}
+.hoop3d .h3-credits{width:100%;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--h3-line);
+  color:var(--h3-muted);font-size:11px;line-height:1.45;display:flex;flex-direction:column;gap:5px}
+.hoop3d .h3-credits[hidden]{display:none}
+.hoop3d .h3-credits a{color:var(--h3-text);text-decoration:underline}
+.hoop3d .h3-credits b{color:var(--h3-text);font-weight:600}
 .hoop3d .h3-msg{position:absolute;left:50%;top:38px;transform:translateX(-50%);width:min(560px,calc(100% - 24px));display:flex;flex-direction:column;gap:6px;align-items:center}
 .hoop3d .h3-msg .court-status{min-height:0;padding:5px 12px;border-radius:999px;background:rgba(4,5,7,.55);color:var(--h3-text);font-size:12.5px;
   backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
@@ -56,13 +62,11 @@ const CSS = `
 .hoop3d .h3-errrow{display:flex;gap:8px}.hoop3d .h3-errrow[hidden]{display:none}
 .hoop3d .h3-load .h3-bar{display:inline-block;width:120px;height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
 .hoop3d .h3-load .h3-bar i{display:block;height:100%;width:0;background:var(--h3-accent)}
-.hoop3d .h3-panel{position:absolute;left:12px;bottom:12px;max-width:min(276px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;z-index:4;
+.hoop3d .h3-panel{position:absolute;left:12px;bottom:12px;max-width:min(284px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;z-index:6;
   background:var(--h3-panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--h3-line);border-radius:14px;
   padding:10px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;touch-action:manipulation}
-.hoop3d .h3-panel.collapsed>:not(.h3-row-top):not(.h3-row-view){display:none}
-.hoop3d .h3-row-view{flex-wrap:nowrap;gap:6px}
-.hoop3d .h3-row-view .h3-btn[hidden]{display:none}
-.hoop3d .h3-btn[aria-pressed="true"]{background:var(--h3-accent);border-color:var(--h3-accent);color:#1a0d05}
+.hoop3d .h3-panel.collapsed>:not(.h3-row-top){display:none}
+.hoop3d .h3-btn[aria-pressed="true"],.hoop3d .h3-btn[aria-expanded="true"].h3-toggle{background:var(--h3-accent);border-color:var(--h3-accent);color:#1a0d05}
 .hoop3d .h3-row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .hoop3d .h3-row-top{flex-wrap:nowrap;gap:6px}
 .hoop3d .h3-panel.collapsed{padding:6px}
@@ -79,11 +83,11 @@ const CSS = `
 .hoop3d .h3-btn:focus-visible,.hoop3d .h3-panel :focus-visible{outline:2px solid var(--h3-accent);outline-offset:2px}
 .hoop3d .h3-panel .court-hud{color:var(--h3-accent)}
 .hoop3d .h3-panel label:has(#hoopTheme){display:none}
-.hoop3d .h3-statsbox{position:absolute;right:12px;top:44px;max-width:min(560px,calc(100% - 24px));max-height:calc(100% - 120px);overflow:auto;z-index:4;pointer-events:auto}
+.hoop3d .h3-statsbox{position:absolute;right:12px;top:44px;max-width:min(560px,calc(100% - 24px));max-height:calc(100% - 120px);overflow:auto;z-index:6;pointer-events:auto}
 .hoop3d .h3-statsbox .court-stats{max-height:none;background:var(--h3-panel);border-color:var(--h3-line);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .hoop3d .court3d-arc{z-index:3}
 .hoop3d .hoop-power{z-index:3;top:64px;transform:none}
-.hoop3d .h3-debug{position:absolute;right:8px;bottom:8px;margin:0;max-width:min(380px,48%);max-height:46%;overflow:hidden;z-index:6;pointer-events:none;
+.hoop3d .h3-debug{position:absolute;right:8px;bottom:8px;margin:0;max-width:min(380px,48%);max-height:46%;overflow:hidden;z-index:7;pointer-events:none;
   font:10px/1.3 ui-monospace,monospace;color:#d6f5d6;background:rgba(0,0,0,.66);padding:5px 7px;border-radius:6px;white-space:pre-wrap}
 /* The meter normally positions feedback inline above the player. A drive puts that spot on the rim.
    Keep the status live region and alarms visible. Only the hint and ordinary Roo chatter yield. */
@@ -99,13 +103,13 @@ const CSS = `
 .hoop3d:fullscreen{width:100%;height:100%}
 @media (max-width:640px){
   .hoop3d .h3-panel{left:8px;right:8px;bottom:8px;max-width:none;padding:8px}
-  .hoop3d .h3-hint{display:none}
+  .hoop3d .h3-hint{top:96px;right:8px;left:calc(8px + var(--fold-width, 96px) + 6px);max-width:none}
   .hoop3d .h3-label{min-width:0}
 }
-@media (max-height:480px){.hoop3d .h3-hint{display:none}.hoop3d .h3-msg{top:8px}}
-/* folded: a small column of buttons on the left edge under the stats, clear of the ball (bottom centre) and the Arc (right) */
+@media (max-height:480px){.hoop3d .h3-msg{top:8px}}
+/* folded: a small column of buttons on the left edge under the stats, clear of the ball (bottom centre) */
 .hoop3d .h3-panel.collapsed{top:34px;bottom:auto;left:8px;right:auto;max-width:none;padding:5px;border-radius:12px}
-.hoop3d .h3-panel.collapsed .h3-row-top,.hoop3d .h3-panel.collapsed .h3-row-view{flex-direction:column;align-items:stretch;gap:5px}
+.hoop3d .h3-panel.collapsed .h3-row-top{flex-direction:column;align-items:stretch;gap:5px}
 .hoop3d .h3-panel.collapsed .h3-btn{min-height:30px;padding:0 9px;font-size:12px}
 /* Older browsers use the viewport. A narrow court on a wide page uses the same rules. */
 @media (max-width:640px){${COMPACT_CSS}}
@@ -118,9 +122,26 @@ function injectCss() {
 }
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 
+function buildCreditsBox() {
+    const box = el('div', 'h3-credits'); box.id = 'hoopCredits'; box.hidden = true;
+    const p1 = el('div');
+    const a1 = el('a', null, 'Man Player'); a1.href = 'https://sketchfab.com/3d-models/man-player-4c7133dbb06e4136891d59231372d818'; a1.target = '_blank'; a1.rel = 'noopener noreferrer';
+    const a2 = el('a', null, 'CC BY 4.0'); a2.href = 'https://creativecommons.org/licenses/by/4.0/'; a2.target = '_blank'; a2.rel = 'noopener noreferrer';
+    const b1 = el('b', null, 'Player model: ');
+    p1.append(b1, '“', a1, '” by RiverofCreative · ', a2, ' · re-posed, five shot animations and a turnaround fadeaway added.');
+    const p2 = el('div');
+    const b2 = el('b', null, 'Court model: ');
+    p2.append(b2, '“Basket Ball Court - Game Ready Asset” by 4M CgiWorks (Sketchfab Standard License), scaled and court lines redrawn.');
+    const p3 = el('div');
+    const b3 = el('b', null, 'Audio & mascot: ');
+    p3.append(b3, 'Roo artwork, commentary & SFX curated for FunReminder.');
+    box.append(p1, p2, p3);
+    return box;
+}
+
 /**
  * @param {HTMLElement} stage  the court stage the screen lives in
- * @param {{ onBack: Function, onFullscreen?: (on:boolean)=>void, onResize?: Function }} o
+ * @param {{ onBack: Function, onFullscreen?: (on:boolean)=>void, onEscape?: Function, onResize?: Function }} o
  */
 export function createScreen3d(stage, o) {
     injectCss();
@@ -129,38 +150,43 @@ export function createScreen3d(stage, o) {
     const gl = el('div', 'h3-gl'); inner.appendChild(gl);
     const hud = el('div', 'h3-hud'); hud.setAttribute('aria-hidden', 'false'); inner.appendChild(hud);
     const stats = el('div', 'h3-stats'); stats.setAttribute('aria-hidden', 'true'); hud.appendChild(stats);
-    const hint = el('div', 'h3-hint', 'WASD move · Shift sprint · hold Space, let go in the green · N/M + Space fadeaway · Esc cancels · Enter shoots for you');
-    hint.setAttribute('aria-hidden', 'true'); hud.appendChild(hint);
+    // Phase 21 (D31): all control hints live in one box, toggled by the "?" button (works on desktop and phones)
+    const hint = el('div', 'h3-hint', 'WASD / Arrows move · Shift sprint · hold Space, let go in the green · N/M + Space fadeaway · Esc cancels · Enter shoots for you');
+    hint.id = 'hoopHintBox'; hint.hidden = true; inner.appendChild(hint);
     const msg = el('div', 'h3-msg'); hud.appendChild(msg);
     // Phase 18: a short note ("Shot cancelled") and the neutral zone around the grabbed ball (release there = cancel)
     const toastEl = el('div', 'h3-toast'); toastEl.setAttribute('role', 'status'); inner.appendChild(toastEl);
     const cancelEl = el('div', 'h3-cancel'); cancelEl.innerHTML = '<i></i><b>Release here to cancel</b>'; inner.appendChild(cancelEl);
     let toastTimer = 0;
-    // Phase 13: the shooter model's CC BY credit, shown while the shooter is on screen (Free View)
-    const credit = el('div', 'h3-credit'); credit.hidden = true; inner.appendChild(credit);
     const load = el('div', 'h3-load'); load.hidden = true; load.setAttribute('role', 'status');
     const loadTxt = el('span', null, ''); const bar = el('span', 'h3-bar'); const barFill = el('i'); bar.appendChild(barFill);
     load.appendChild(loadTxt); load.appendChild(bar); inner.appendChild(load);
+
     const panel = el('div', 'h3-panel'); panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', 'Court controls');
     const top = el('div', 'h3-row h3-row-top');
     const btnFs = el('button', 'h3-btn', 'Fullscreen'); btnFs.type = 'button'; btnFs.id = 'hoopFullscreen'; btnFs.setAttribute('aria-pressed', 'false');
-    const btnBack = el('button', 'h3-btn', 'Classic'); btnBack.type = 'button'; btnBack.id = 'hoopBackClassic';
-    btnBack.setAttribute('aria-label', 'Back to Classic'); btnBack.title = 'Back to Classic';
+    const btnBack = el('button', 'h3-btn', '2D'); btnBack.type = 'button'; btnBack.id = 'hoopBackClassic';
+    btnBack.setAttribute('aria-label', 'Back to 2D'); btnBack.title = 'Back to 2D';
     const btnFold = el('button', 'h3-btn', 'Controls ▾'); btnFold.type = 'button'; btnFold.setAttribute('aria-expanded', 'true');
     btnFold.setAttribute('aria-label', 'Court controls');
-    top.appendChild(btnFs); top.appendChild(btnBack); top.appendChild(btnFold);
+    const btnHelp = el('button', 'h3-btn h3-toggle', '?'); btnHelp.type = 'button'; btnHelp.id = 'hoopHelpBtn';
+    btnHelp.setAttribute('aria-label', 'Controls help'); btnHelp.title = 'Controls help';
+    btnHelp.setAttribute('aria-controls', 'hoopHintBox'); btnHelp.setAttribute('aria-expanded', 'false');
+    top.appendChild(btnFs); top.appendChild(btnBack); top.appendChild(btnFold); top.appendChild(btnHelp);
     panel.appendChild(top);
-    // Phase 13: Free View (the camera only) + back to the shooter; this row stays when the panel is folded
-    const rowView = el('div', 'h3-row h3-row-view');
-    const btnFree = el('button', 'h3-btn', 'Free View'); btnFree.type = 'button'; btnFree.id = 'hoopFreeView'; btnFree.setAttribute('aria-pressed', 'false');
-    btnFree.title = 'Drag the court to look around; the camera keeps following the player';
-    const btnShooter = el('button', 'h3-btn', 'To shooter'); btnShooter.type = 'button'; btnShooter.id = 'hoopToShooter'; btnShooter.hidden = true;
-    btnShooter.title = 'Put the camera back behind the player';
-    rowView.appendChild(btnFree); rowView.appendChild(btnShooter); panel.appendChild(rowView);
+
     const rowShot = el('div', 'h3-row'); panel.appendChild(rowShot);
     const rowGame = el('div', 'h3-row'); panel.appendChild(rowGame);
     const rowPlay = el('div', 'h3-row'); panel.appendChild(rowPlay);
+    const rowMeta = el('div', 'h3-row');
+    const btnCredits = el('button', 'h3-btn h3-toggle', 'Credits'); btnCredits.type = 'button'; btnCredits.id = 'hoopCreditsBtn';
+    btnCredits.setAttribute('aria-controls', 'hoopCredits'); btnCredits.setAttribute('aria-expanded', 'false');
+    const creditsBox = buildCreditsBox();
+    rowMeta.appendChild(btnCredits);
+    panel.appendChild(rowMeta);
+    panel.appendChild(creditsBox);
     inner.appendChild(panel);
+
     const statsBox = el('div', 'h3-statsbox'); inner.appendChild(statsBox);
     const slots = { shot: rowShot, game: rowGame, play: rowPlay, msg, stats: statsBox, hud };
 
@@ -234,20 +260,27 @@ export function createScreen3d(stage, o) {
         }, { capture: true });
         on(btnFs, 'click', () => { if (fs) exitFullscreen(); else enterFullscreen(); });
         on(btnBack, 'click', () => { try { o.onBack && o.onBack(); } catch (e) {} });
-        on(btnFree, 'click', () => { try { o.onFreeView && o.onFreeView(btnFree.getAttribute('aria-pressed') !== 'true'); } catch (e) {} });
-        on(btnShooter, 'click', () => { try { o.onToShooter && o.onToShooter(); } catch (e) {} });
-
         on(btnFold, 'click', () => {
             const c = panel.classList.toggle('collapsed');
             msg.classList.toggle('h3-folded', c);
             btnFold.textContent = c ? 'Controls ▸' : 'Controls ▾'; btnFold.setAttribute('aria-expanded', c ? 'false' : 'true');
         });
+        on(btnHelp, 'click', () => {
+            const open = hint.hidden;
+            hint.hidden = !open;
+            btnHelp.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+        on(btnCredits, 'click', () => {
+            const open = creditsBox.hidden;
+            creditsBox.hidden = !open;
+            btnCredits.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
         // keys typed in the panel never reach the court's shooting keys
         on(panel, 'keydown', e => { if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown') e.stopPropagation(); });
     }
-    // the error box: keep playing on the plain court, or go back to Classic
+    // the error box: keep playing on the plain court, or go back to 2D
     const errRow = el('span', 'h3-errrow'); const btnKeep = el('button', 'h3-btn', 'Keep playing'); btnKeep.type = 'button';
-    const btnErrBack = el('button', 'h3-btn', 'Back to Classic'); btnErrBack.type = 'button';
+    const btnErrBack = el('button', 'h3-btn', 'Back to 2D'); btnErrBack.type = 'button';
     errRow.appendChild(btnKeep); errRow.appendChild(btnErrBack); errRow.hidden = true; load.appendChild(errRow);
 
     return {
@@ -272,15 +305,6 @@ export function createScreen3d(stage, o) {
             adopted.length = 0;
         },
         setStats(text) { stats.textContent = text || ''; },
-        /** Phase 13: show Free View on/off (the court owns the state) */
-        setFreeView(onOff) { btnFree.setAttribute('aria-pressed', onOff ? 'true' : 'false'); btnShooter.hidden = !onOff; },
-        /** Phase 18: the Free View button exists only where Free View is a mode of its own (touch screens); in
-         *  fullscreen the free camera is always on and the second button resets it (R) */
-        setCameraMode({ freeViewButton, fullscreenCamera }) {
-            btnFree.hidden = !freeViewButton;
-            btnShooter.textContent = fullscreenCamera ? 'Reset view (R)' : 'To shooter';
-            btnShooter.title = fullscreenCamera ? 'Put the camera back behind the player (R)' : 'Put the camera back behind the player';
-        },
         toast(text, ms = 1400) {
             toastEl.textContent = text; toastEl.classList.add('on'); clearTimeout(toastTimer);
             toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
@@ -292,21 +316,11 @@ export function createScreen3d(stage, o) {
             cancelEl.style.left = pt.x + 'px'; cancelEl.style.top = pt.y + 'px'; cancelEl.classList.add('on');
         },
         get cancelZoneShown() { return cancelEl.classList.contains('on'); },
-        get freeViewButton() { return btnFree; },
         setHint(text) { if (hint.textContent !== text) hint.textContent = text || ''; },
-        /** Phase 13: { text, title, source, license } or null; links open in a new tab */
-        setCredit(c) {
-            if (!c) { credit.hidden = true; return; }
-            if (credit.dataset.k !== c.text) {
-                credit.textContent = '';
-                const a1 = document.createElement('a'); a1.href = c.source; a1.target = '_blank'; a1.rel = 'noopener noreferrer'; a1.textContent = c.title;
-                const a2 = document.createElement('a'); a2.href = c.license; a2.target = '_blank'; a2.rel = 'noopener noreferrer'; a2.textContent = 'CC BY 4.0';
-                credit.append('Shooter: “', a1, '” by ' + c.author + ' · ', a2, ' · ' + c.changes);
-                credit.dataset.k = c.text;
-            }
-            credit.hidden = false;
-        },
-        get creditEl() { return credit; },
+        get hintEl() { return hint; },
+        get helpButton() { return btnHelp; },
+        get creditsEl() { return creditsBox; },
+        get creditsButton() { return btnCredits; },
         setLoading(state, text, frac) {
             load.hidden = !state; load.classList.toggle('err', state === 'error');
             loadTxt.textContent = text || ''; bar.hidden = state !== 'loading'; errRow.hidden = state !== 'error';

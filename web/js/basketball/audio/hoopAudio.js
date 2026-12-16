@@ -24,6 +24,11 @@ export function createHoopAudio(host, opts = {}) {
     // Phase 18: Roo's prank line (assets/audio/fx/troll.wav, 3.12 s), through the same output, gate and volume
     const PRANK = { id: 'roo_troll', file: 'fx/troll.wav', bus: 'sfx', duration: 3.12 };
     out.addExtra(PRANK);
+    // Phase 21.1 (DeMinh): commentary lines with trigger 'prank' (tools/resource_importer: "Troll user (bóng nổ)") join
+    // troll.wav; each burst picks one at random, never the one just heard when another is ready. They are commentary
+    // files, so they need the commentary switch too; with it off (or none loaded) only troll.wav is left.
+    const prankRandom = typeof opts.random === 'function' ? opts.random : Math.random;
+    let manifest = AUDIO_MANIFEST, lastPrank = null;
     let manifestSource = 'fallback', director = null, detachEvents = null, court = null, timer = 0, wasOpen = false;
     const played = [];            // test / debug log of started commands
     const muted = [];
@@ -38,7 +43,7 @@ export function createHoopAudio(host, opts = {}) {
     function askManifest() {                                            // first court open: the repo JSON (or the table)
         if (manifestAsked) return;
         manifestAsked = true;
-        loadManifest().then(r => { manifestSource = r.source; if (r.source === 'json') { out.setManifest(r.manifest); director.setManifest(r.manifest); } if (court) out.preload(); });
+        loadManifest().then(r => { manifestSource = r.source; if (r.source === 'json') { manifest = r.manifest; out.setManifest(r.manifest); director.setManifest(r.manifest); } if (court) out.preload(); });
         // (setManifest, never a new director: the first ball may already be in flight with its category and line)
     }
 
@@ -53,6 +58,7 @@ export function createHoopAudio(host, opts = {}) {
     /* simulation time -> audio clock, frame by frame (a synchronous run of frames, e.g. a reduced-motion instant
        shot, continues the previous mapping instead of piling every sound onto "now") */
     const sink = {
+        dribble(speed) { run(director.dribble(out.now(), speed)); },
         takeoff(p) { run(director.takeoff(p.attemptId, p.style, out.now())); },
         cancelTakeoff(p) { run(director.cancelTakeoff(p.attemptId, out.now())); },
         release(o) {
@@ -144,6 +150,19 @@ export function createHoopAudio(host, opts = {}) {
         overlay.textContent = lines.join('\n');
     }
 
+    function prankPool() {
+        const pool = [];
+        if (out.ready(PRANK.id)) pool.push({ id: PRANK.id, bus: 'sfx', duration: PRANK.duration });
+        if (!open('commentary')) return pool;
+        const files = new Map(((manifest && manifest.files) || []).map(f => [f.id, f]));
+        for (const l of (manifest && manifest.commentary && manifest.commentary.lines) || []) {
+            const f = files.get(l.id);
+            if (l.trigger !== 'prank' || !f || f.enabled === false || !out.ready(l.id)) continue;
+            pool.push({ id: l.id, bus: 'commentary', duration: Number.isFinite(f.duration) && f.duration > 0 ? f.duration : PRANK.duration });
+        }
+        return pool;
+    }
+
     return {
         attach, detach, unlock,
         get director() { return director; },
@@ -155,15 +174,23 @@ export function createHoopAudio(host, opts = {}) {
         get timers() { return timer ? 1 : 0; },
         info: id => director.info(id === undefined ? director.lastBallId : id),
         /** Phase 18: Roo's prank line, once: only through the same gate as every court sound (sound on, tab visible, no
-         *  alarm / TTS), never on top of itself; { started, duration } (not started: the prank goes on silently) */
+         *  alarm / TTS), never on top of itself; { started, duration, id } (not started: the prank goes on silently).
+         *  Phase 21.1: one of troll.wav and the manifest's 'prank' lines (see prankPool) */
         playPrank() {
-            if (!open('sfx') || out.playing('prank') || !out.ready(PRANK.id)) {
+            const pool = open('sfx') && !out.playing('prank') ? prankPool() : [];
+            if (!pool.length) {
                 played.push({ id: null, op: 'prank-skipped', why: !open('sfx') ? 'closed' : out.playing('prank') ? 'already playing' : 'not loaded' });
-                return { started: false, duration: PRANK.duration };
+                return { started: false, duration: PRANK.duration, id: null };
             }
-            run([{ op: 'play', id: PRANK.id, bus: 'sfx', key: 'prank', at: out.now(), gain: 1, rate: 1, offset: 0, duration: null, ballId: null, why: 'prank' }]);
-            return { started: out.playing('prank'), duration: PRANK.duration };
+            const fresh = pool.length > 1 ? pool.filter(p => p.id !== lastPrank) : pool;
+            const pick = fresh[Math.min(fresh.length - 1, Math.floor(prankRandom() * fresh.length))];
+            run([{ op: 'play', id: pick.id, bus: pick.bus, key: 'prank', at: out.now(), gain: 1, rate: 1, offset: 0, duration: null, ballId: null, why: 'prank' }]);
+            const started = out.playing('prank');
+            if (started) lastPrank = pick.id;
+            return { started, duration: pick.duration, id: pick.id };
         },
+        /** the lines a burst may pick now: troll.wav, then each enabled, loaded 'prank' line (commentary switch on) */
+        get prankLines() { return prankPool().map(p => p.id); },
         stopPrank() { run([{ op: 'stop', key: 'prank', at: out.now(), fade: 0.15 }]); },
         log: () => director.log,
         open

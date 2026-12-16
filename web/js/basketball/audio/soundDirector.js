@@ -33,7 +33,8 @@ export const DIRECTOR = Object.freeze({
     gainMin: 0.15,
     minAudible: Object.freeze({ floor: 0.35, rim: 0.1, board: 0.1 }),   // m/s: slower touches make no sound
     jitter: 0.04,              // ±4 % playback rate on effects
-    sameFileGap: 0.06,         // s: one file never starts twice within this
+    sameFileGap: 0.06,         // s per file, with a separate gap for dribbles
+    dribbleGain: 0.6,
     rateRange: Object.freeze([0.85, 1.2]),
     anchorTol: 0.06,           // s: every later anchor of a clip must land this close to its predicted contact
     predictTol: 0.02,          // s: a real contact matches the prediction when it is this close (same kind, same order)
@@ -68,8 +69,9 @@ export const CATEGORY_LINE = Object.freeze({ full_court: 'fullcourt', logo: 'log
  *  wins when present. */
 export const COMMENTARY_PRIORITY = Object.freeze({ dunk: 4, layup: 2, takeoff: -1, full_court: 4, logo: 4, three: 3, free_throw: 2, two: 2, air_ball: 1, miss: 0, release: -1 });
 export const MISS_POOL = 'failed_shot';
-/** commentary triggers of the manifest's explicit line table (audio-manifest.json commentary.lines) */
-export const TRIGGERS = Object.freeze(['takeoff', 'release', 'score', 'air_ball', 'miss']);
+/** commentary triggers of the manifest's explicit line table (audio-manifest.json commentary.lines). 'prank' lines are
+ *  Roo's (audio/hoopAudio.js playPrank, Phase 21.1): the director never offers them for a ball. */
+export const TRIGGERS = Object.freeze(['takeoff', 'release', 'score', 'air_ball', 'miss', 'prank']);
 /**
  * The commentary line table of a manifest: [{ id, trigger, categories, delay: 'now'|'late', next }]. Lines come only from
  * the explicit table (never from file names). An older manifest without the table gets the Phase 11 behaviour:
@@ -174,6 +176,7 @@ export function createSoundDirector(o) {
     const available = typeof o.available === 'function' ? o.available : () => true;
     const balls = new Map();
     const lastAt = new Map();                  // file id -> last scheduled start (audio s)
+    const dribbler = { id: 'dribble', played: [], map: { t0: 0, a0: 0, ts: 1 } };
     const issued = [];                         // { key, at, end, ballId, bus } still possibly sounding
     let gather = null, gatherSeq = 0;
     let keyN = 0, pending = null, speaking = null;
@@ -200,9 +203,10 @@ export function createSoundDirector(o) {
     function playFile(out, b, id, at, gain, rate, why, extra) {
         const f = files.get(id);
         if (!f || !usable(id)) { note(b.id, 'unavailable', { id, why }); return null; }
-        const prev = lastAt.get(id);
+        const source = b === dribbler ? dribbler.id : id;
+        const prev = lastAt.get(source);
         if (prev !== undefined && Math.abs(at - prev) < DIRECTOR.sameFileGap) { note(b.id, 'gap60', { id, why }); return null; }
-        lastAt.set(id, at);
+        lastAt.set(source, at);
         const start = Number.isFinite(f.start) ? f.start : 0;
         const end = Number.isFinite(f.end) ? f.end : (Number.isFinite(f.duration) ? f.duration : null);
         const cmd = { op: 'play', key: 'k' + (++keyN), id, file: f.file, bus: f.bus, at, gain, rate, offset: start,
@@ -489,6 +493,13 @@ export function createSoundDirector(o) {
     }
 
     const api = {
+        dribble(now, speed) {
+            const out = [];
+            if (canPlay('sfx') && speed >= DIRECTOR.minAudible.floor) {
+                single(out, dribbler, SFX.bounce, now, DIRECTOR.dribbleGain * contactGain('floor', speed), 'dribble');
+            }
+            return out;
+        },
         // A plant can be cancelled without consuming a release ID. Reuse the
         // same bus, priority, alarm and mute policy as every other line.
         takeoff(attemptId, category, now) {
@@ -526,7 +537,7 @@ export function createSoundDirector(o) {
             if (!announced) offer(out, b, 'release', 0, b.map.a0, b.category || '?');
             // 20B-2 (DeMinh): a dunk's release is the hand slamming the ball through the rim: the slam sound at that
             // moment, only when the predicted flight scores (a short dunk let go below the rim stays silent)
-            if (b.category === 'dunk' && (!b.predOK || b.pred.some(p => p.k === 'S'))) {
+            if (b.category === 'dunk' && b.pred.some(p => p.k === 'S')) {
                 if (canPlay('sfx')) playFile(out, b, SFX.dunk, b.map.a0, 1, 1, 'dunk slam');
                 else note(ballId, 'muted', { k: 'dunk' });
             }

@@ -181,10 +181,18 @@ textarea.fr-input { resize: vertical; min-height: 64px; }
 }
 @media (min-width: 1200px) {
     .fr-has-today .fr-rail-btn[data-panel="today"] { display: none; }
-    /* chat column right of the rail; Today column on the right */
+    /* chat column right of the rail; Today column on the right.
+       2026-12-16 layout pass: the column is centred in the free strip between the rail (left) and
+       the Today edge button (right), with at least 16px clear on each side. It used to be centred
+       on the viewport minus half the Today width, which left 70px on the rail side and 144px on
+       the Today side at 1440px, and let the edge button touch the chips at 1200-1280px. */
+    body.fr-has-rail.fr-has-today {
+        --fr-free-l: calc(16px + var(--fr-rail-w));
+        --fr-free-r: calc(100vw - var(--fr-today-w) - 66px);   /* left edge of .fr-edge (40px, right: today + 26px) */
+    }
     body.fr-has-rail.fr-has-today .wrapper {
-        max-width: min(780px, calc(100vw - var(--fr-rail-w) - var(--fr-today-w) - 92px));
-        margin-left: max(calc(var(--fr-rail-w) + 28px), calc(50vw - 390px - var(--fr-today-w) / 2));
+        max-width: min(780px, calc(var(--fr-free-r) - var(--fr-free-l) - 32px));
+        margin-left: max(calc(var(--fr-free-l) + 16px), calc((var(--fr-free-l) + var(--fr-free-r)) / 2 - 390px));
         margin-right: auto;
     }
 }
@@ -271,7 +279,8 @@ textarea.fr-input { resize: vertical; min-height: 64px; }
 
 /* ---------------------------------------------------------------- Today column */
 .fr-today {
-    position: fixed; z-index: 2; right: 18px; top: 78px; bottom: 18px; width: var(--fr-today-w);
+    /* hugs its content (max to the bottom margin) instead of a tall, mostly empty frame */
+    position: fixed; z-index: 2; right: 18px; top: 78px; width: var(--fr-today-w); max-height: calc(100vh - 96px);
     overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(217, 164, 65, .3) transparent;
     padding: 18px 16px; border-radius: var(--fr-r-lg);
     background: var(--fr-glass); border: 1px solid var(--fr-hair);
@@ -322,6 +331,7 @@ textarea.fr-input { resize: vertical; min-height: 64px; }
 .fr-sheet-head { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 10px 22px; flex: none; }
 .fr-sheet-head::before { content: ""; position: absolute; top: 7px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 4px; background: var(--fr-hair-2); }
 .fr-sheet-title { margin: 0; font: 800 28px/1 var(--display); letter-spacing: .005em; }
+.fr-sheet-title:focus { outline: none; }   /* focused by script only, as a landing point */
 .fr-sheet-body { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 22px 28px; scrollbar-width: thin; scrollbar-color: rgba(217, 164, 65, .3) transparent; }
 @media (max-width: 599px) {
     .fr-sheet { bottom: var(--fr-bar-h); height: min(calc(88dvh - var(--fr-bar-h)), calc(88vh - var(--fr-bar-h))); }
@@ -627,8 +637,20 @@ body.fr-contrast .fr-input { border-color: rgba(238, 231, 210, .35); }
 /* wide layout: the original notification pill sits top-right, beside the profile button,
    instead of over the (now off-centre) chat header */
 @media (min-width: 1200px) {
-    .fr-has-today .notif-banner { left: auto; right: 76px; transform: none; max-width: calc(var(--fr-today-w) - 40px); }
-    .fr-has-today .notif-banner:hover { transform: translateY(-1px); }
+    /* also with Today closed: centred on the window it lands between the chat's name and clock */
+    .fr-has-rail .notif-banner { left: auto; right: 76px; transform: none; max-width: calc(var(--fr-today-w) - 40px); }
+    .fr-has-rail .notif-banner:hover { transform: translateY(-1px); }
+    /* toasts: bottom-right, under the Today column, so they never sit on the chips, the sound
+       banner, the composer, the More menu or a tour step (they used to be centred on the window,
+       150px up, right over the chips) */
+    .fr-toasts { left: auto; right: 18px; bottom: 18px; transform: none; width: var(--fr-today-w); }
+}
+/* the header clock keeps 18px clear of the chat's close button (was 8px); on a desktop the
+   suggestion chips wrap onto a second line instead of being cut off at the column edge (the row
+   only scrolls sideways, with no visible scrollbar, which a mouse user never discovers) */
+@media (min-width: 841px) {
+    .header { padding-right: 62px; }
+    .chips { flex-wrap: wrap; overflow-x: visible; }
 }
 
 /* the hidden attribute must win over the display rules above */
@@ -847,6 +869,9 @@ body.fr-chat-closed.fr-dial-bold .clock-face { --clock-base: .42; }
 .fr-edge .fr-i { width: 20px; height: 20px; transition: transform .3s var(--ease-out); }
 .fr-edge.open .fr-i { transform: rotate(180deg); }          /* chevron points out when the panel is in */
 .fr-has-today .fr-edge { right: calc(var(--fr-today-w) + 26px); }
+/* Today now hugs its content, so the button sits beside the panel's greeting (its top), not at
+   the middle of the window where it could float below a short panel */
+.fr-edge { top: 118px; }
 @media (max-width: 1199px) { .fr-edge { display: none; } }  /* phones: Today is a panel in the rail */
 .fr-cm-on .fr-edge, .fr-focus-on .fr-edge { visibility: hidden; }
 

@@ -57,12 +57,14 @@ export const QUALITY_LEVELS = freeze({
                   netCols: 8, netRows: 6, netStep: 1 / 120, netMaxSteps: 6, netIters: 3, ropeRadialSegments: 3, knots: false,
                   shadows: false, shadowMap: 0, ballTexture: freeze([256, 128]), ballBump: false, ballNormal: false, floorTexture: 256, boardTexture: 256,
                   ibl: false, envIntensity: 0, anisotropy: 2, skySegments: freeze([16, 10]), skyStars: 0,
-                  floodGlow: true, floodBeams: false, ambientMotes: 0, rainDrops: 120, rimHooks: false, lineWidth: 0.05 }),
+                  floodGlow: true, floodBeams: false, ambientMotes: 0, rainDrops: 120, rimHooks: false, lineWidth: 0.05,
+                  hoopShake: 0.6, stanchionShake: false, netWhip: 0.65 }),
     high: freeze({ maxPixelRatio: 2, antialias: true, ballSegments: [48, 28], rimSegments: [10, 48], netSegments: [16, 4], previewEvery: 3, lineCircleSegments: 48,
                    netCols: 12, netRows: 9, netStep: 1 / 480, netMaxSteps: 60, netIters: 6, ropeRadialSegments: 6, knots: true,
                    shadows: true, shadowMap: 2048, ballTexture: freeze([1024, 512]), ballBump: true, ballNormal: true, floorTexture: 1024, boardTexture: 1024,
                    ibl: true, envIntensity: 0.9, anisotropy: 8, skySegments: freeze([32, 20]), skyStars: 260,
-                   floodGlow: true, floodBeams: true, ambientMotes: 90, rainDrops: 420, rimHooks: true, lineWidth: 0.05 })
+                   floodGlow: true, floodBeams: true, ambientMotes: 90, rainDrops: 420, rimHooks: true, lineWidth: 0.05,
+                   hoopShake: 1.0, stanchionShake: true, netWhip: 1.0 })
 });
 /** auto: start from the device, then step down once if frames are slow (median over a busy window) */
 export const AUTO_QUALITY = freeze({ slowFrameMs: 26, windowFrames: 90 });

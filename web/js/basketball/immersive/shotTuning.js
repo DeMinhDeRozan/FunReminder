@@ -15,9 +15,11 @@ export const MOVE = freeze({
     sprintStick: 0.85,         // touch stick deflection that sprints
     deadZone: 0.15,            // stick / key vector below this is no input
     accelRate: 3.0,            // 1/s: speed eases toward the target (frame-rate independent exponential)
-    decelRate: 4.0,            // 1/s: easing toward a lower speed (a smooth stop, no snap)
+    decelRate: 4.0,            // 1/s: easing from sprint to walk
+    stopRate: 16,              // 1/s: on key-up, coast at most one short step (0.31 m from sprint)
     turnRate: 7.0,             // 1/s: heading eases toward the input direction
     stopBelow: 0.04,           // m/s: a glide under this with no input is a stop
+    landBleed: 9,              // 1/s: a jump shot's glide after the landing (21.1: no slide without input)
     courtMargin: 0.35,         // m: the feet stay this far inside the court lines (the sidelines and baselines)
     idleBelow: 0.3,            // m/s: IDLE_DRIBBLE under this
     runAbove: 2.6,             // m/s: RUN_DRIBBLE above this (between: WALK_DRIBBLE)
@@ -27,6 +29,7 @@ export const MOVE = freeze({
 /** Phase 20C. A drive starts on the normal shot input. Distances are at the gather.
  * Jump is the rig's hip rise, not a reach guarantee. Both finishes must pass its IK probe. */
 export const DRIVE = freeze({
+    rimOutSpeed: 4.5,                            // m/s down into the front of the rim
     dunk:  { near: 1.9, far: 4.1, speed: MOVE.runAbove, alignment: 0.85, jump: 1.17, contact: 0.56, offset: 0.04 },
     layup: { near: 1.5, far: 3.4, speed: 1.0, alignment: 0.65, jump: 0.90, contact: 0.44, offset: 0.60 },
     oneHandSpeed: 4.0, oneHandRise: 0.12,         // faster run-up adds hip rise for the one-hand finish; it flies on
@@ -72,7 +75,7 @@ export const FADE = freeze({
     backDistance: 0.9,                // m away from the basket during the air time
     leanBackDeg: 14,
     land: 0.18, recover: 0.6,         // landing compression and recovery (s)
-    minTurnDeg: 120, maxTurnDeg: 300  // a turn outside this tries the other way round first
+    minTurnDeg: 90, maxTurnDeg: 180  // front half squares up on the floor, back half turns through takeoff
 });
 
 /** Phase 20C. Predicted lateral travel for the feet clearance check, in metres.

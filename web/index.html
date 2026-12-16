@@ -1509,6 +1509,7 @@
             <!-- Phase 08: court colours (both views) and Immersive graphics quality (3D only), kept on this device -->
             <label class="court-opt">Court <select id="hoopTheme" aria-label="Court theme"></select></label>
             <label class="court-opt" id="hoopQualityWrap" hidden>Graphics <select id="hoopQuality" aria-label="3D graphics quality"></select></label>
+            <label class="court-opt" id="hoopCameraWrap" hidden>Camera <select id="hoopCamera" aria-label="3D camera"></select></label>
             <span class="court-hud" id="hoopHud" hidden></span>
             <button type="button" class="court-statsbtn" id="hoopStatsBtn" aria-controls="hoopStats" aria-expanded="false">Stats</button>
         </div>
@@ -1516,9 +1517,7 @@
         <div class="court-opts" id="hoopOpts">
             <label class="court-opt">Spot <select id="hoopPos" aria-label="Shooting spot"></select></label>
             <label class="court-opt">Level <select id="hoopLevel" aria-label="Difficulty"></select></label>
-            <label class="court-opt court-assist" id="hoopAssistWrap" title="Nudges a near miss toward the make at release (Easy, Normal, Hard; never Realistic). The aim bar shows how far off you are." hidden><input type="checkbox" id="hoopAssist"> Aim correction</label>
             <label class="court-opt court-meter" id="hoopMeterWrap" title="Show the power bar and % while you pull (the shot's power works the same either way)"><input type="checkbox" id="hoopMeter" checked> Show Shot Power Meter</label>
-            <label class="court-opt court-pranks" id="hoopPranksWrap" title="Once in a long while in Free Play (3D), Roo swaps in an overinflated ball. It never counts as a shot."><input type="checkbox" id="hoopPranks" checked> Roo's Random Pranks</label>
         </div>
         <div class="court-status" id="hoopStatus" role="status" aria-live="polite"></div>
         <div class="court-actions">
@@ -3919,10 +3918,11 @@
         userInput, sendBtn, chatBox,
         courtEl: $('hoopCourt'), stage: $('hoopStage'), canvas: $('hoopCanvas'), statusEl: $('hoopStatus'), sayEl: $('hoopSay'),
         btnShoot: $('hoopShoot'), btnSkip: $('hoopSkip'), btnEdit: $('hoopEdit'), toggleBtn: $('hoopBtn'),
-        posSel: $('hoopPos'), levelSel: $('hoopLevel'), assistBox: $('hoopAssist'), assistWrap: $('hoopAssistWrap'), meterBox: $('hoopMeter'), pranksBox: $('hoopPranks'),
+        posSel: $('hoopPos'), levelSel: $('hoopLevel'), meterBox: $('hoopMeter'),
         modeSel: $('hoopMode'), hudEl: $('hoopHud'), btnRestart: $('hoopRestart'),
         statsEl: $('hoopStats'), statsBtn: $('hoopStatsBtn'), viewSel: $('hoopView'),
         themeSel: $('hoopTheme'), qualitySel: $('hoopQuality'), qualityWrap: $('hoopQualityWrap'),
+        cameraSel: $('hoopCamera'), cameraWrap: $('hoopCameraWrap'),
         /* Phase 08: court theme + 3D graphics quality through the same local data manager (fr_state_hoopPrefs) */
         prefsStore: {
             available: () => !!(window.FR && FR.store && FR.store.getState),

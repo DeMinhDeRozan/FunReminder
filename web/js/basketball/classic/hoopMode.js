@@ -60,9 +60,15 @@ export const CLASSIC_POSITIONS = Object.freeze([
     Object.freeze({ id: 'full_court', name: 'Full Court' })
 ]);
 export const CLASSIC_DEFAULT_POSITION = 'ft';
-/** Phase 07: the optional Immersive 3D court, imported only after the player picks it (never by chat or Classic) */
+export const SPOT_OPTIONS = Object.freeze([Object.freeze({ id: 'ft', name: 'Free Throw' })]);
+export const CAMERA_OPTIONS = Object.freeze([
+    Object.freeze({ id: 'spin', name: 'SPIN' }),
+    Object.freeze({ id: 'pin', name: 'PIN' }),
+    Object.freeze({ id: 'broadcast', name: 'Broadcast' })
+]);
+/** Phase 07 / 21: the optional 3D court, imported only after the player picks 3D (never by chat or 2D) */
 export const IMMERSIVE_MODULE = '../immersive/court3d.js';
-export const RENDERERS = Object.freeze([{ id: 'classic', name: 'Classic 2D' }, { id: '3d', name: 'Immersive 3D' }]);
+export const RENDERERS = Object.freeze([{ id: 'classic', name: '2D' }, { id: '3d', name: '3D' }]);
 /** a cheap WebGL2 probe BEFORE anything 3D is requested (the throwaway context is released at once) */
 export function webgl2Available() {
     try {
@@ -221,14 +227,17 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         let stored = defaultHoopPrefs();
         try { stored = normalizeHoopPrefs(prefsStore.load()); } catch (e) {}
         for (const k of prefsDirty) stored[k] = prefs[k];
+        // Phase 21 (D27, D28): Aim correction is removed & forced off; Roo's pranks are always on
+        stored.aim = false;
+        stored.pranks = true;
         prefs = stored; prefsLoaded = true;
         if (prefsDirty.size) savePrefs();
-        try { applyAim(); } catch (e) {}                                // Phase 13: a late store brings the saved Aim correction (no-op before setup)
+        try { applyAim(); } catch (e) {}
         return prefs;
     }
     function savePrefs() {
         if (!prefsReady()) return;
-        try { prefsStore.save({ v: prefs.v, theme: prefs.theme, quality: prefs.quality, aim: prefs.aim === true, meter: prefs.meter !== false, pranks: prefs.pranks !== false }); prefsWriteFailed = false; prefsDirty.clear(); }
+        try { prefsStore.save({ v: prefs.v, theme: prefs.theme, quality: prefs.quality, aim: false, meter: prefs.meter !== false, pranks: true }); prefsWriteFailed = false; prefsDirty.clear(); }
         catch (e) { prefsWriteFailed = true; }
     }
     let prefsRetry = 0, prefsTries = 0;
@@ -272,7 +281,7 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         head.appendChild(el('span', null, v.total.attempts ? v.total.makes + '/' + v.total.attempts + ' made · ' + pct(v.total.pct) : 'No shots yet'));
         statsEl.appendChild(head);
         const t = el('table', 'court-stats-table');
-        t.appendChild(el('caption', null, 'Your own shots by spot. Assisted = Shoot for me, Have a go or aim correction, counted separately.'));
+        t.appendChild(el('caption', null, 'Your own shots by spot. Assisted = Shoot for me or Have a go, counted separately.'));
         const hr = el('tr');
         for (const h of ['Spot', 'Shots', 'Made', '%', 'Streak', 'Best', 'Perfect', 'Assisted']) { const th = el('th', null, h); th.scope = 'col'; hr.appendChild(th); }
         const thead = el('thead'); thead.appendChild(hr); t.appendChild(thead);
@@ -338,10 +347,10 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
             aimBlockedHint: () => (roundOver() ? 'Round over: Restart for another ten'
                 : mode === 'reminder' && !free && !armed ? 'Reminder mode: type a reminder below and hit OK to load the ball · or pick Free Play to just shoot' : null),
             /* Phase 18: Roo's prank. One roll per eligible manual attempt: Free Play only (not a reminder, a ban, a Challenge,
-               the Moving Hoop), Roo's pranks on, no tour on screen; a forced one (dev) skips the dice but not those rules */
-            prankRoll: ({ manual }) => {
+               the Moving Hoop), no tour on screen; a forced one (dev) skips the dice but not those rules */
+            prankRoll: ({ manual, streak }) => {
                 if (!manual || !prankEligible()) return false;
-                return prankDice.roll();
+                return prankDice.roll(streak);
             },
             prankAudio: () => hoopAudio.playPrank(),
             prankEvent: (kind) => {
@@ -396,7 +405,7 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
     const prankDice = createPrankDice({ random: cryptoRandom });
     const prankLog = [];
     function prankEligible() {
-        if (prefs.pranks === false || !on || free || armed || mode !== 'free' || renderer !== '3d') return false;
+        if (!on || free || armed || mode !== 'free' || renderer !== '3d') return false;
         try { if (document.body.classList.contains('fr-tour-on')) return false; } catch (e) {}
         return true;
     }
@@ -406,25 +415,32 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
     const classicCourt = createClassicCourt({ stage: host.stage, canvas: host.canvas, hooks: courtHooks, theme: prefs.theme });
     let court = classicCourt, renderer = 'classic', switchToken = 0, loading3d = false, lastFallback = null, courts3d = 0;
 
-    /* ---------- spot / level controls ---------- */
-    const { posSel, levelSel, assistBox, assistWrap } = host;
-    const meterBox = host.meterBox || null, pranksBox = host.pranksBox || null;
+    /* ---------- spot / level controls (Phase 21 D29: Spot is Free Throw only in both 3D and 2D) ---------- */
+    const { posSel, levelSel } = host;
+    const meterBox = host.meterBox || null;
+    function readSavedCamera() {
+        try {
+            let v = localStorage.getItem('hoop3dCamera');
+            v = ({ '2k-low': 'spin', '2k-fixed': 'pin' })[v] || v;          // 21.1 rename: keep an old saved choice
+            return CAMERA_OPTIONS.some(c => c.id === v) ? v : 'spin';
+        } catch (e) { return 'spin'; }
+    }
+    let cameraPreset = readSavedCamera();
     if (posSel) {
         fillSpots(CLASSIC_DEFAULT_POSITION);
         posSel.addEventListener('change', () => { const id = spotIdFor(posSel.value); posSel.value = id; court.setPosition(id); syncControls(); revealBall(); });
     }
-    /** Classic: exactly the five spots. Immersive 3D: all 11 registered positions (wings, corners, elbows included). */
-    function spotList() { return renderer === '3d' ? POSITIONS.map(p => ({ id: p.id, name: spotName(p.id) })) : CLASSIC_POSITIONS; }
-    function spotIdFor(id) { return renderer === '3d' ? (getPosition(id) ? id : CLASSIC_DEFAULT_POSITION) : classicPositionId(id); }
+    function spotList() { return SPOT_OPTIONS; }
+    function spotIdFor() { return CLASSIC_DEFAULT_POSITION; }
     function fillSpots(selected) {
         if (!posSel) return;
         posSel.textContent = '';
         for (const p of spotList()) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; posSel.appendChild(o); }
         posSel.value = spotIdFor(selected);
     }
-    const currentSpot = () => (posSel ? posSel.value : court.position.id);
+    const currentSpot = () => CLASSIC_DEFAULT_POSITION;
 
-    /* ---------- renderer: Classic 2D (initial) or Immersive 3D (lazy) ---------- */
+    /* ---------- renderer: 2D (initial) or 3D (lazy) ---------- */
     const { viewSel } = host;
     if (viewSel) {
         viewSel.textContent = '';
@@ -432,8 +448,8 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         viewSel.value = 'classic';
         viewSel.addEventListener('change', () => { setRenderer(viewSel.value); });
     }
-    /* ---------- Phase 08: court theme (both renderers) and 3D graphics quality ---------- */
-    const { themeSel, qualitySel, qualityWrap } = host;
+    /* ---------- Phase 08 / 21: court theme (2D), 3D graphics quality and 3D camera preset ---------- */
+    const { themeSel, qualitySel, qualityWrap, cameraSel, cameraWrap } = host;
     if (themeSel) {
         themeSel.textContent = '';
         for (const id of THEME_IDS) { const o = document.createElement('option'); o.value = id; o.textContent = THEMES[id].name; themeSel.appendChild(o); }
@@ -444,13 +460,26 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         for (const id of QUALITY_IDS) { const o = document.createElement('option'); o.value = id; o.textContent = QUALITY_NAMES[id]; qualitySel.appendChild(o); }
         qualitySel.addEventListener('change', () => setQuality(qualitySel.value));
     }
+    if (cameraSel) {
+        cameraSel.textContent = '';
+        for (const c of CAMERA_OPTIONS) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.name; cameraSel.appendChild(o); }
+        cameraSel.value = cameraPreset;
+        cameraSel.addEventListener('change', () => setCameraPreset(cameraSel.value));
+    }
+    function setCameraPreset(id) {
+        cameraPreset = CAMERA_OPTIONS.some(c => c.id === id) ? id : 'spin';
+        try { localStorage.setItem('hoop3dCamera', cameraPreset); } catch (e) {}
+        if (court !== classicCourt) court.setCameraPreset?.(cameraPreset);
+        if (cameraSel) cameraSel.value = cameraPreset;
+        return cameraPreset;
+    }
     /** colours only: a shot in the air keeps flying, its result is unchanged */
     function setTheme(id) {
         id = THEME_IDS.includes(id) ? id : 'default';
         setPref('theme', id);
         applyPrefs();
     }
-    /** 3D only: Auto / Low / High (Classic has nothing to scale); the simulation is never rebuilt */
+    /** 3D only: Auto / Low / High (2D has nothing to scale); the simulation is never rebuilt */
     function setQuality(q) {
         q = QUALITY_IDS.includes(q) ? q : 'auto';
         setPref('quality', q);
@@ -459,11 +488,14 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
     function applyPrefs() {
         loadPrefs();
         try { host.stage.style.background = renderer === '3d' ? '#040507' : stageBackground(prefs.theme); } catch (e) {}
-        classicCourt.setTheme(prefs.theme);                             // Phase 12: themes are Classic's only
+        classicCourt.setTheme(prefs.theme);
         if (court !== classicCourt && court.setQuality) court.setQuality(prefs.quality);
+        if (court !== classicCourt && court.cameraPreset) cameraPreset = court.cameraPreset;
         if (themeSel) { themeSel.value = prefs.theme; const w = themeSel.closest('label'); if (w) w.hidden = renderer === '3d'; }
         if (qualitySel) qualitySel.value = prefs.quality;
         if (qualityWrap) qualityWrap.hidden = renderer !== '3d';
+        if (cameraSel) cameraSel.value = cameraPreset;
+        if (cameraWrap) cameraWrap.hidden = renderer !== '3d';
     }
     applyPrefs();
 
@@ -475,11 +507,12 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         court = next; renderer = name;
         if (on && wasMounted) hoopAudio.attach(court); else hoopAudio.detach();
         if (viewSel) viewSel.value = name;
-        fillSpots(spot);                                                // back in Classic, a side spot maps to ft
-        court.setPosition(posSel ? posSel.value : spotIdFor(spot));
+        fillSpots(spot);
+        court.setPosition(CLASSIC_DEFAULT_POSITION);
         court.setDifficulty(levelSel ? levelSel.value : old.difficulty);
-        court.setAimCorrection(old.aimCorrection && getDifficulty(court.difficulty).aimCorrection.available === true);
-        if (court.setPowerMeter) court.setPowerMeter(prefs.meter !== false);   // Phase 18: the same choice on either court
+        court.setAimCorrection(false);
+        if (court.setPowerMeter) court.setPowerMeter(prefs.meter !== false);
+        if (name === '3d' && court.cameraPreset !== cameraPreset) court.setCameraPreset?.(cameraPreset);
         body.classList.toggle('hoop-3d', name === '3d');
         applyPrefs();
         if (on && wasMounted) {
@@ -494,7 +527,7 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         const token = ++switchToken;
         if (want === 'classic') {
             loading3d = false;
-            if (renderer !== 'classic') { swapCourt(classicCourt, 'classic'); if (on) setStatus('Back on the Classic court.'); }
+            if (renderer !== 'classic') { swapCourt(classicCourt, 'classic'); if (on) setStatus('Back on the 2D court.'); }
             else if (viewSel) viewSel.value = 'classic';
             return renderer;
         }
@@ -512,14 +545,14 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
             loadPrefs();
             const c3 = mod.createImmersiveCourt({ stage: host.stage, canvas2d: host.canvas, hooks: courtHooks,
                                                  firstReleaseId: courts3d * 1e6 + 1,       // ids never repeat across courts
-                                                 quality: prefs.quality, modelUrl: host.courtModelUrl });
+                                                 quality: prefs.quality, cameraPreset, modelUrl: host.courtModelUrl });
             swapCourt(c3, '3d');
             if (on) setStatus(armed ? (renderer === '3d' ? 'Same reminder, new court. Hold Space and let go in the green.' : 'Same reminder, new court. Pull the ball down and let go.') : modeIntro());
             showSay(host.pickLine('hoop3d', IMMERSIVE_LINES));
         } catch (e) { fallBackToClassic('start-failed'); }
         return renderer;
     }
-    /** missing WebGL2, failed import, failed start or a lost context: playable Classic, typed words kept */
+    /** missing WebGL2, failed import, failed start or a lost context: playable 2D, typed words kept */
     function fallBackToClassic(reason) {
         lastFallback = reason;
         if (renderer !== 'classic') {
@@ -530,8 +563,8 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
             cancelTimers();
             body.classList.remove('hoop-3d');
             applyPrefs();
-            fillSpots(currentSpot());
-            court.setPosition(posSel ? posSel.value : CLASSIC_DEFAULT_POSITION);
+            fillSpots(CLASSIC_DEFAULT_POSITION);
+            court.setPosition(CLASSIC_DEFAULT_POSITION);
             court.setMovingHoop(mode === 'moving');
             if (on && !court.mounted) { court.mount(); court.reset(); }
             if (on) hoopAudio.attach(court);
@@ -541,7 +574,7 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         const why = reason === 'no-webgl2' ? "This device can't run the 3D court (no WebGL2)."
             : reason === 'context-lost' ? 'The 3D court stopped (graphics reset).'
             : "The 3D court didn't load.";
-        if (on) { setStatus(why + ' Back on Classic. Your words are safe.'); showSay(why + ' Classic it is, mate.'); }
+        if (on) { setStatus(why + ' Back on 2D. Your words are safe.'); showSay(why + ' 2D it is, mate.'); }
     }
 
     if (levelSel) {
@@ -550,51 +583,34 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
         levelSel.value = DEFAULT_DIFFICULTY;
         levelSel.addEventListener('change', () => {
             court.setDifficulty(levelSel.value);
-            applyAim();                                                 // Realistic forces 0; leaving it restores the saved choice
+            applyAim();
             syncControls();
         });
     }
-    /* Phase 13: Aim correction on Easy, Normal and Hard (opt-in, saved in the court prefs); Realistic is always 0 and
-       the switch is hidden there. The saved choice is never overwritten by a Realistic visit. */
-    function aimAllowed() { return getDifficulty(court.difficulty).aimCorrection.available === true; }
+    /* Phase 21 (D27, D28): Aim correction is permanently off; Roo's pranks are permanently on */
     function applyAim() {
         loadPrefs();
-        const want = prefs.aim === true;
-        if (assistBox) assistBox.checked = want;
-        court.setAimCorrection(want && aimAllowed());
-        if (assistWrap) assistWrap.hidden = !aimAllowed();
+        prefs.aim = false;
+        prefs.pranks = true;
+        court.setAimCorrection(false);
+        classicCourt.setAimCorrection(false);
         applyExtras();
     }
-    /* Phase 18: "Show Shot Power Meter" and "Roo's Random Pranks" (saved with the court prefs, live) */
     function applyExtras() {
         if (meterBox) meterBox.checked = prefs.meter !== false;
-        if (pranksBox) pranksBox.checked = prefs.pranks !== false;
         try { court.setPowerMeter && court.setPowerMeter(prefs.meter !== false); } catch (e) {}
         try { classicCourt.setPowerMeter && classicCourt.setPowerMeter(prefs.meter !== false); } catch (e) {}
     }
     function setPowerMeterPref(onOff) { setPref('meter', onOff !== false); applyExtras(); }
-    function setPranksPref(onOff) { setPref('pranks', onOff !== false); applyExtras(); }
+    function setPranksPref() { setPref('pranks', true); }
     if (meterBox) meterBox.addEventListener('change', () => setPowerMeterPref(meterBox.checked));
-    if (pranksBox) pranksBox.addEventListener('change', () => setPranksPref(pranksBox.checked));
-    if (assistBox) {
-        assistBox.checked = false;                                      // off by default
-        assistBox.addEventListener('change', () => {
-            if (!aimAllowed()) { assistBox.checked = false; court.setAimCorrection(false); return; }
-            setPref('aim', assistBox.checked === true);
-            court.setAimCorrection(assistBox.checked && aimAllowed());
-        });
-    }
     applyAim();
     function syncControls() {
         const busyShot = !(court.state === 'idle' || court.state === 'aim');
         if (modeSel) modeSel.disabled = free;                           // a ban overrides the picker
         if (posSel) posSel.disabled = busyShot;
         if (levelSel) levelSel.disabled = court.state === 'drag';
-        if (assistWrap) assistWrap.hidden = !aimAllowed();
-        // a level change by any route: Realistic is 0, any other level takes the saved choice back
-        const aimWant = prefs.aim === true && aimAllowed();
-        if (court.aimCorrection !== aimWant) court.setAimCorrection(aimWant);
-        if (assistBox && assistBox.checked !== (prefs.aim === true)) assistBox.checked = prefs.aim === true;
+        if (court.aimCorrection) court.setAimCorrection(false);
         try { court.refreshHint && court.refreshHint(); } catch (e) {}
     }
 
@@ -1018,7 +1034,8 @@ const FULLSCREEN_LINE = "Fullscreen is just for fun: nothing gets sent from here
                              bar: !!(court.aimBar && court.aimBar.visible), text: court.aimBar ? court.aimBar.el.textContent : '' }; },
         get lastReleaseMeta() { return lastReleaseMeta; },
         get classicMounted() { return classicCourt.mounted; },
-        setTheme, setQuality, get prefs() { return { ...prefs }; }, get prefsLoaded() { return prefsLoaded; }, get prefsWriteFailed() { return prefsWriteFailed; },
+        setTheme, setQuality, setCameraPreset, get cameraPreset() { return cameraPreset; },
+        get prefs() { return { ...prefs }; }, get prefsLoaded() { return prefsLoaded; }, get prefsWriteFailed() { return prefsWriteFailed; },
         get classicTheme() { return classicCourt.theme; },
         get fullscreen() { return fullscreen; },
         gameHaveAGo, audio: hoopAudio,

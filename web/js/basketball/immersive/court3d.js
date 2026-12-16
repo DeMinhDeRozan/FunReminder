@@ -40,13 +40,14 @@ import { QUALITY_IDS, DEFAULT_QUALITY, AUTO_QUALITY, autoQuality } from '../core
 import { createRimWobble } from './netSim.js';
 import { createScreen3d } from './screen3d.js';
 import { loadCourtModel, measureCourtModel, COURT_MODEL_URL, MODEL_SCALE } from './courtModel.js';
-import { loadShooter, SHOOTER_URL, SHOOTER_CREDIT } from './shooter3d.js';
+import { loadShooter, SHOOTER_URL } from './shooter3d.js';
 import { createPlayerRig } from './playerRig.js';
 import { inputVector, shotState } from './playerMotion.js';
 import { meterWindow, meterFill } from './shotTiming.js';
 import { MOVE } from './shotTuning.js';
 import { buildScene, addModel, addPlayer } from './scene3d.js';
-import { CAMERA3D, stepCamera, cameraKey } from './camera3d.js';
+import { CAMERA3D, CAMERA_PRESETS, DEFAULT_CAMERA_PRESET, normalizeCameraPreset, stepCamera } from './camera3d.js';
+import { createOccluderFader } from './cameraOcclusion.js';
 import { createShotFlow } from './shotFlow3d.js';
 import { createShotMeter } from './shotMeter.js';
 import { createTouchControls } from './touchControls.js';
@@ -67,17 +68,15 @@ export function advanceRim(wobble, load, dt, carry = 0) {
     return Math.max(0, left);
 }
 
-/** Phase 19: the hints (what the keys do right now) */
-export const HINT3D = 'WASD move · Shift sprint · hold Space, let go in the green · N/M + Space fadeaway · Esc cancels · Enter shoots for you';
-/** Phase 19: fullscreen on a desktop (the free camera controls are fullscreen only) */
-export const HINT3D_FS = 'WASD move · Shift sprint · Space: hold, let go in the green · N/M + Space fadeaway · Esc cancels · Arrows move the camera · Right-drag looks · Wheel zooms · Shift+wheel height · Q/E down/up · R resets';
-/** Phase 19: touch screens */
-export const HINT3D_TOUCH = 'Stick moves (push all the way to sprint) · hold SHOOT, let go in the green';
+/** Phase 21 (D31): all control hints consolidated into one box toggled by "?" */
+export const HINT3D = 'Move: WASD or Arrow keys · Shift to sprint\nShoot: hold Space, release in the green · Enter shoots for you\nFadeaway: hold N or M + Space · Faceaway: shoot facing away\nCancel: Esc before release';
+/** Phase 21: touch screens */
+export const HINT3D_TOUCH = 'Move: left stick (push all the way to sprint)\nShoot: hold SHOOT, release in the green';
 
 export const THREE_VERSION = THREE.REVISION;
 /** kept for old callers (Phase 07-18 pull aiming); Phase 19 shots have no pull */
 export const AIM3D = Object.freeze({ yawMaxDeg: 12, wheelStepDeg: 1, keyStepDeg: 1 });
-export { CAMERA3D };
+export { CAMERA3D, CAMERA_PRESETS };
 const median = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const DEG = Math.PI / 180;
@@ -101,7 +100,7 @@ export function yawVelocity(v, yawDeg) {
 /**
  * @param {{ stage: HTMLElement, canvas2d?: HTMLCanvasElement, hooks: Object }} o  hooks as classic/court2d.js, plus onFatal(reason)
  */
-export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, quality, modelUrl, shooterUrl }) {
+export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, quality, cameraPreset: initialCameraPreset, modelUrl, shooterUrl }) {
     const world = bindHoopWorld(createWorld(undefined, createCourtColliders({ walls: true })));
     const lc = createShotLifecycle({ world, firstReleaseId });
     const solveFrom = createSolver(world.params, releaseSpin);
@@ -122,35 +121,37 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         onBack: () => { try { hooks.backToClassic && hooks.backToClassic(); } catch (e) {} },
         onFullscreen: on => { onFullscreenCamera(on); try { hooks.fullscreenChange && hooks.fullscreenChange(on); } catch (e) {} },
         onEscape: () => escapeCancel(),
-        onResize: () => onResize(),
-        onFreeView: on => setFreeView(on),
-        onToShooter: () => toShooter()
+        onResize: () => onResize()
     });
 
-    /* ---------- Phase 19: the player (free movement, the real rig) ---------- */
+    /* ---------- Phase 19 / 21: the player (free movement, the real rig) and preset camera ---------- */
     const fadeKeys = new Set();
-    const moveKeys = new Set();                    // w a s d (+ shift) while the game view is active
-    const camKeys = new Set();                     // arrows, q, e (fullscreen camera)
-    /* The camera: always a free-view camera (immersive/camera3d.js). 'follow' carries it with the player (the
-       reference page's orbit-follow); in fullscreen on a desktop the free-camera controls work (right-drag looks,
-       wheel zooms, Shift+wheel height, Q/E, arrows); the arrows leave the player behind ('free') until R. Touch
-       screens keep Free View as a mode of its own (one / two-finger gestures, the camera keeps following). */
+    const moveKeys = new Set();                    // w a s d / arrows (+ shift) while the game view is active
+    const CAMERA_STORAGE_KEY = 'hoop3dCamera';
+    function readCameraPreset(explicit) {
+        if (explicit !== undefined && explicit !== null) return normalizeCameraPreset(explicit);
+        try { return normalizeCameraPreset(localStorage.getItem(CAMERA_STORAGE_KEY)); }
+        catch (e) { return DEFAULT_CAMERA_PRESET; }
+    }
+    let cameraPreset = readCameraPreset(initialCameraPreset);
     let fv = null, detachedMode = 'follow';
-    const camPtrs = new Map();
-    let fsCam = false, fvBy = null, freeTouch = false;
     const touchy = () => { try { return !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints > 0 && !(window.matchMedia && matchMedia('(pointer: fine)').matches)); } catch (e) { return false; } };
-    function paintCameraMode() {
-        screen.setCameraMode({ freeViewButton: touchy() && !fsCam, fullscreenCamera: fsCam });
-        screen.setFreeView(fsCam || freeTouch);
+    function setCameraPreset(preset) {
+        const next = normalizeCameraPreset(preset);
+        cameraPreset = next;
+        try { localStorage.setItem(CAMERA_STORAGE_KEY, next); } catch (e) {}
+        if (fv) fv = stepCamera(fv, loco, { type: 'preset', preset: next, blend: hooks.reduced() ? 0 : 0.35, reducedMotion: hooks.reduced(), aspect: W && H ? W / H : 0 });
+        trace('camera preset: ' + next);
+        draw(); startLoop();
+        return next;
     }
     function onFullscreenCamera(on) {
-        fsCam = !!on && !touchy();
-        camKeys.clear(); moveKeys.clear(); fadeKeys.clear(); if (fv) fv = stepCamera(fv, loco, { type: 'fullscreen', on });
-        fvBy = fsCam ? 'fs' : freeTouch ? 'user' : null;
+        moveKeys.clear(); fadeKeys.clear();
+        if (fv) fv = stepCamera(fv, loco, { type: 'fullscreen', on });
         if (!on) {
             if (flow.attempt && !flow.attempt.fired && !flow.attempt.prank) cancelShot('fullscreen');
         }
-        paintCameraMode(); paintHint();
+        paintHint();
     }
     /* Phase 19: where a key belongs to the page, not the game: text fields and selects take every key; a focused
        button keeps Space / Enter (it presses the button) but lets WASD, Shift and the arrows reach the game */
@@ -213,12 +214,12 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (!screen) return;
         let t;
         try {
-            if (hooks.reduced()) t = 'Reduced motion: walk with WASD · Have a go shoots (Space shots are off)';
-            else if (!hooks.canAim()) t = hooks.aimBlockedHint ? hooks.aimBlockedHint() : 'The ball is not live yet';
-            else if (flow.state === 'drag') t = 'Let go of Space in the green · Esc cancels';
-            else if (flow.state === 'windup' && flow.attempt && !flow.attempt.fired) t = 'Shooting… Esc cancels before the release';
-            else if (fsCam) t = HINT3D_FS;
-            else if (touch.shown) t = HINT3D_TOUCH + (touch.fadeButton ? ' · FADE for fadeaway' : '');
+            const base = touch.shown ? (HINT3D_TOUCH + (touch.fadeButton ? '\nFadeaway: hold FADE, release in the green' : '')) : HINT3D;
+            if (hooks.reduced()) t = 'Reduced motion: walk with WASD / Arrows · Have a go shoots (Space shots are off)\n' + base;
+            else if (!hooks.canAim()) t = (hooks.aimBlockedHint ? hooks.aimBlockedHint() : 'The ball is not live yet') + '\n' + base;
+            else if (flow.state === 'drag') t = 'Let go of Space in the green · Esc cancels\n' + base;
+            else if (flow.state === 'windup' && flow.attempt && !flow.attempt.fired) t = 'Shooting… Esc cancels before the release\n' + base;
+            else t = base;
         } catch (e) { t = null; }
         screen.setHint(t || HINT3D);
     }
@@ -278,7 +279,8 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (p.made) {
             setState('scored');
             if (!hooks.reduced()) pulse = 0;                                   // the net reacts to the ball itself (netSim)
-            if (p.perfectSwish) banner = { text: 'Perfect Swish', t: 0 };
+            if (p.finish === 'dunk') banner = { text: 'Dunk!', t: 0 };
+            else if (p.perfectSwish) banner = { text: 'Perfect Swish', t: 0 };
         } else flow.onMiss();
         hooks.onResult(p, { auto: flow.autoShot });
     });
@@ -296,13 +298,13 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     }
 
     /* Phase 18: Roo's prank (the overinflated ball). The controller rolls once per eligible manual attempt (Free Play,
-       Roo's pranks on; hooks.prankRoll); a prank replaces that attempt before anything is released: the ball inflates,
+       hooks.prankRoll); a prank replaces that attempt before anything is released: the ball inflates,
        bursts (immersive/prankFx.js), Roo peeks in with his line (immersive/rooPeek.js, hooks.prankAudio), then a fresh
        ball pops into the hands. Nothing is released, counted, said or scored. Phase 19: rolled when Space is pressed
        (the player gathers the ball and holds it while it swells). */
     let prank = null, prankFx = null, prankSeq = 0, pranks = 0;
     const roo = createRooPeek(screen.root, { reduced: () => hooks.reduced() });
-    function rollPrank() { try { return !!(hooks.prankRoll && hooks.prankRoll({ manual: true, fadeaway: fadeawayNow() })); } catch (e) { return false; } }
+    function rollPrank(streak) { try { return !!(hooks.prankRoll && hooks.prankRoll({ manual: true, streak, fadeaway: fadeawayNow() })); } catch (e) { return false; } }
     function startPrank(from) {
         meter.hide();
         prank = { id: ++prankSeq, t: 0, from, burst: false, rooShown: false, rooHidden: false, rooFor: PRANK_TIMES.rooDefault, audio: null, shakeAt: -1 };
@@ -317,6 +319,8 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         const ph = prankPhase(pr.t, pr.rooFor);
         if (!pr.burst && pr.t >= PRANK_TIMES.burst) {
             pr.burst = true;
+            // The ball has gone. Roo's line can finish while the player moves.
+            endAttempt();
             const b = three ? three.ball.position : ballWorld(), at = { x: b.x, y: b.y, z: b.z };
             if (three) {
                 if (!prankFx) prankFx = createPrankFx(THREE, three.scene, { reduced: () => hooks.reduced() });
@@ -354,13 +358,13 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     /* ---------- update ---------- */
     const dirScratch = { x: 0, z: 0, m: 0 };
     function moveInput() {
-        if (touch.shown && touch.axis.m > 0) {
+        if (touch.shown && touch.axis.m > MOVE.deadZone && (!moveKeys.size || (moveKeys.size === 1 && moveKeys.has('shift')))) {
             const a = touch.axis, v = inputVector(a.x, -a.y, camHeading());
             dirScratch.x = v.x; dirScratch.z = v.z; dirScratch.m = a.m;
             return { dir: dirScratch, sprint: a.m > MOVE.sprintStick, analog: true };
         }
         if (!moveKeys.size) return { dir: null, sprint: false, analog: false };
-        const ix = (moveKeys.has('d') ? 1 : 0) - (moveKeys.has('a') ? 1 : 0), iy = (moveKeys.has('w') ? 1 : 0) - (moveKeys.has('s') ? 1 : 0);
+        const ix = (keyHeld('d', 'right') ? 1 : 0) - (keyHeld('a', 'left') ? 1 : 0), iy = (keyHeld('w', 'up') ? 1 : 0) - (keyHeld('s', 'down') ? 1 : 0);
         const v = inputVector(ix, iy, camHeading());
         dirScratch.x = v.x; dirScratch.z = v.z; dirScratch.m = v.m;
         return { dir: v.m > 0 ? dirScratch : null, sprint: moveKeys.has('shift'), analog: false };
@@ -369,7 +373,9 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     function camHeading() { return fv ? Math.PI / 2 - fv.yaw : -Math.PI / 2; }
     function update(dt) {
         const fx = Math.min(dt, 0.1);
+        const hits = player?.dribbleHits;
         flow.stepShot(dt);
+        if (player && holds() && player.dribbleHits > hits) lc.dribble(player.lastDribbleHit.speed);
         stepHoopFx(dt);
         if (flow.state === 'prank' && prank) stepPrank(fx);
         if (prankFx && prankFx.active) prankFx.update(Math.min(dt, 0.05));
@@ -422,27 +428,28 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             t.knots.instanceMatrix.needsUpdate = true;
         }
     }
-    /* ---------- Phase 19 camera ---------- */
+    /* ---------- Phase 19 / 21 camera ---------- */
     function camReset() {
-        if (fv) fv = stepCamera(fv, loco, { type: 'reset' });
+        if (fv) fv = stepCamera(fv, loco, { type: 'reset', preset: cameraPreset, aspect: W && H ? W / H : 0 });
     }
+    const ballCamScratch = { x: 0, y: 0, z: 0 };
     function updateCamera(dt) {
         if (!fv) return;
-        const before = fv.mode;
         const head = player ? player.boneWorld('head', headScratch) || null : undefined;
+        const bw = ballWorld();
+        ballCamScratch.x = bw.x; ballCamScratch.y = bw.y; ballCamScratch.z = bw.z;
         const at = flow.attempt;
         const shot = at && at.plan.drive && !at.prank
             ? { anim: at.plan.anim, t: at.clock.a, end: at.plan.end, target: at.plan.drive.rim.centre, contact: at.plan.drive.contact } : undefined;
-        fv = stepCamera(fv, { x: loco.x, z: loco.z, heading: loco.heading, head, shot },
-            { type: 'frame', fullscreen: fsCam, keys: camKeys, reducedMotion: hooks.reduced(), aspect: W / H }, dt);
-        if (before !== fv.mode && fv.mode === 'free') trace('camera: free (arrows)');
+        fv = stepCamera(fv, { x: loco.x, z: loco.z, heading: loco.heading, head, ball: ballCamScratch, shot },
+            { type: 'frame', preset: cameraPreset, reducedMotion: hooks.reduced(), aspect: W && H ? W / H : 0 }, dt);
     }
     const headScratch = new THREE.Vector3();
     function busy() {
         return flow.state === 'fly' || flow.state === 'scored' || flow.state === 'return' || flow.state === 'drag' || flow.state === 'windup' ||
                pulse >= 0 || pop >= 0 || banner !== null || (flow.moving !== null && !hooks.reduced()) ||
                !!(three && three.animating && !hooks.reduced()) ||
-               fxAwake > 0 || camKeys.size > 0 || (fv !== null && fv.moving) ||
+               fxAwake > 0 || (fv !== null && fv.moving) ||
                flow.state === 'prank' || (prankFx !== null && prankFx.active) ||
                flow.attempt !== null || flow.ret !== null || moveKeys.size > 0 || loco.speed > 0 || (touch.shown && touch.axis.m > 0) ||
                (player !== null && (player.blending || flow.state === 'aim'));        // the dribble never stops while the ball is live
@@ -474,7 +481,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             modelAc = null;
             if (!mounted) { modelState = 'idle'; return; }
             modelState = 'error'; modelError = String(e && e.message || e);
-            screen.setLoading('error', "The court model didn't load. Keep playing on the plain court, or go back to Classic.");
+            screen.setLoading('error', "The court model didn't load. Keep playing on the plain court, or go back to 2D.");
         });
     }
     /** once per mount, after the court model; a failure leaves the game playable with an invisible player */
@@ -490,7 +497,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (three) addPlayer(three, player);
             player.setCloth(levelNow() === 'high');
             player.locomotion(0, { x: loco.x, z: loco.z, heading: loco.heading, speed: 0, hasBall: holds() });
-            screen.setCredit(SHOOTER_CREDIT);
             draw(); startLoop();
         }, e => {
             if (ac2 !== shooterAc) return;
@@ -503,19 +509,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         const pct = session.shots ? Math.round(100 * session.made / session.shots) : 0;
         screen.setStats('Shots ' + session.shots + '   ·   Made ' + session.made + ' (' + pct + '%)   ·   Swish ' + session.swish);
     }
-    /** touch screens: Free View on / off (camera gestures on the court; the camera keeps following the player) */
-    function setFreeView(onOff) {
-        onOff = !!onOff;
-        if (fsCam) return;
-        if (onOff === freeTouch) return;
-        freeTouch = onOff; fvBy = onOff ? 'user' : null;
-        camPtrs.clear();
-        if (!onOff) camReset();
-        trace('free view ' + (onOff ? 'on' : 'off'));
-        paintCameraMode(); paintHint(); draw(); startLoop();
-    }
-    /** R / the button: the camera back behind the player, following again */
-    function toShooter() { camReset(); trace('camera reset'); draw(); startLoop(); }
     function placeMarks() {
         if (!three) return;
         three.spotMark.position.x = flow.pos.spot.x; three.spotMark.position.z = flow.pos.spot.z;
@@ -526,6 +519,25 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         const cam = three.camera, e = fv.eye, t = fv.target;
         if (cam.fov !== fv.fovDeg) { cam.fov = fv.fovDeg; cam.updateProjectionMatrix(); }
         cam.position.set(e.x, e.y, e.z); cam.lookAt(t.x, t.y, t.z); cam.updateMatrixWorld();
+        seeThrough();
+    }
+    /* Phase 21.1: poles and posts between the camera and the player fade (cameraOcclusion.js; visual only). The
+       candidates are the scene's static, tall and thin meshes; the hoop (it can move), the ball and the rig are not. */
+    const occluders = createOccluderFader(THREE);
+    let occlScene = null, occlModel = null, occlT = 0, occlOn = true;
+    const occlHead = new THREE.Vector3(), occlPts = [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, null];
+    function seeThrough() {
+        const t = three;
+        if (occlScene !== t.scene || occlModel !== t.model) {
+            occluders.collect([t.scene], [t.hoop, t.ball, player && player.group, t.spotMark, t.retryMark]);
+            occlScene = t.scene; occlModel = t.model;
+        }
+        const head = player ? player.boneWorld('head', occlHead) : null;
+        occlPts[0].x = head ? head.x : loco.x; occlPts[0].y = head ? head.y : 1.7; occlPts[0].z = head ? head.z : loco.z;
+        occlPts[1].x = loco.x; occlPts[1].y = 0.9; occlPts[1].z = loco.z;
+        occlPts[2] = ballWorld();
+        const now = performance.now(), dt = occlT ? (now - occlT) / 1000 : 0; occlT = now;
+        if (occlOn) occluders.update(t.camera.position, occlPts, dt, hooks.reduced()); else occluders.update(t.camera.position, [], 0, true);
     }
     function layout() {
         if (!three) return false;
@@ -534,6 +546,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         W = w; H = h;
         three.resize(W, H);
         three.camera.aspect = W / H; three.camera.updateProjectionMatrix();
+        if (fv) fv = stepCamera(fv, loco, { type: 'resize', aspect: W / H });
         layoutTouch();
         return true;
     }
@@ -706,22 +719,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         return false;
     }
     const dialogOpen = () => { try { return !!document.querySelector('dialog[open], [role="dialog"]:not([hidden]):not([aria-hidden="true"])'); } catch (e) { return false; } };
-    /** Free View camera gesture (touch): one pointer looks, two pointers pan + pinch; right mouse (fullscreen) looks */
-    function camMove(e) {
-        if (!fv) return;
-        const prev = camPtrs.get(e.pointerId), now = { x: e.clientX, y: e.clientY };
-        const input = { type: 'drag', fullscreen: fsCam, freeTouch, dx: now.x - prev.x, dy: now.y - prev.y };
-        if (camPtrs.size >= 2) {
-            const ids = [...camPtrs.keys()], other = camPtrs.get(ids[0] === e.pointerId ? ids[1] : ids[0]);
-            const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(now.x - other.x, now.y - other.y);
-            input.pinch = d1 - d0;
-            input.height = three.canvas.getBoundingClientRect().height;
-            input.fov = three.camera.fov;
-        }
-        fv = stepCamera(fv, loco, input);
-        camPtrs.set(e.pointerId, now);
-        draw();
-    }
     function escapeCancel() { if (flow.attempt && !flow.attempt.fired) cancelShot('escape'); }
     function listen(target, type, fn, opts) { target.addEventListener(type, fn, { ...(opts || {}), signal: ac.signal }); listeners++; }
 
@@ -740,38 +737,16 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (!W) return;
             lastPointerIn = true;
             try { if (document.activeElement !== stage && !stage.contains(document.activeElement)) stage.focus({ preventScroll: true }); } catch (err) {}
-            const mouse = e.pointerType === 'mouse';
-            // Phase 19: no shooting with the mouse (Space shoots); the right button looks around in fullscreen
-            if (mouse) {
-                if (e.button === 2 && fsCam && fv) {
-                    e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-                    camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); trace('down right: camera look');
-                } else if (e.button === 0) trace('left click: no shot (hold Space to shoot)');
-                return;
-            }
-            if (freeTouch && fv) {                                     // touch Free View: the court moves the camera
-                e.preventDefault();
-                try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-                camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-            }
+            if (e.pointerType === 'mouse' && e.button === 0) trace('left click: no shot (hold Space to shoot)');
         });
-        listen(cv, 'pointermove', e => { if (camPtrs.has(e.pointerId)) { e.preventDefault(); camMove(e); } });
-        const camEnd = e => { camPtrs.delete(e.pointerId); };
-        listen(cv, 'pointerup', camEnd);
-        listen(cv, 'pointercancel', camEnd);
-        listen(cv, 'lostpointercapture', camEnd);
-        listen(cv, 'contextmenu', e => { if (fsCam || freeTouch) e.preventDefault(); });   // right-drag looks (fullscreen camera)
-        listen(cv, 'wheel', e => {
-            if (!fv || !(fsCam || freeTouch)) return;
-            e.preventDefault();
-            if (fsCam && !(e.deltaY || e.deltaX)) return;
-            fv = stepCamera(fv, loco, { type: 'wheel', fullscreen: fsCam, freeTouch,
-                                      deltaX: e.deltaX, deltaY: e.deltaY, shiftKey: e.shiftKey });
-            if (fsCam) startLoop(); else draw();
-        }, { passive: false });
     }
-    const MOVE_CODES = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd' };
-    function clearKeys() { fadeKeys.clear(); moveKeys.clear(); camKeys.clear(); if (fv) fv = stepCamera(fv, loco, { type: 'halt' }); }
+    const MOVE_CODES = {
+        KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd',
+        ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right'
+    };
+    // 21.1: each physical key is held on its own (W and ArrowUp both walk forward; letting go of one keeps the other)
+    const keyHeld = (a, b) => moveKeys.has(a) || moveKeys.has(b);
+    function clearKeys() { fadeKeys.clear(); moveKeys.clear(); if (fv) fv = stepCamera(fv, loco, { type: 'halt' }); }
     function onKeyDown(e) {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!gameActive() || typing(e) || dialogOpen()) return;
@@ -787,13 +762,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (e.key === 'Shift') { moveKeys.add('shift'); return; }
         const mk = MOVE_CODES[code] || (/^[wasd]$/.test(k) ? k : null);
         if (mk) { e.preventDefault(); if (!moveKeys.has(mk)) { moveKeys.add(mk); startLoop(); } return; }
-        const ck = cameraKey(code, k);
-        if (ck === 'reset') { if (!e.repeat) toShooter(); return; }
-        if (ck) {
-            if (ck === 'up' || ck === 'down' || ck === 'left' || ck === 'right') e.preventDefault();   // the page never scrolls
-            if (fsCam && !camKeys.has(ck)) { camKeys.add(ck); startLoop(); }
-            return;
-        }
         if (code === 'KeyN' || code === 'KeyM' || k === 'n' || k === 'm') fadeKeys.add(code || k);
     }
     function onKeyUp(e) {
@@ -803,11 +771,11 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (e.key === 'Shift') { moveKeys.delete('shift'); return; }
         const mk = MOVE_CODES[code] || (/^[wasd]$/.test(k) ? k : null);
         if (mk) { moveKeys.delete(mk); return; }
-        const ck = cameraKey(code, k); if (ck) camKeys.delete(ck);
     }
     /** focus lost / page hidden: no key stays down; a shot not yet released is cancelled (never fired blind) */
     function focusLost(why) {
-        clearKeys(); camPtrs.clear(); touch.reset();
+        clearKeys(); touch.reset();
+        if (!flow.attempt) loco.halt();
         if (flow.attempt && !flow.attempt.fired && !flow.attempt.prank && !flow.attempt.auto) cancelShot(why);
     }
     function mount() {
@@ -817,10 +785,8 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         catch (e) { screen.unmount(); throw e; }
         mounted = true; fatal = false; ac = new AbortController(); listeners = 0; canvasListeners = 0;
         if (canvas2d) canvas2d.style.display = 'none';
-        fsCam = false; freeTouch = false;
         flow.mountPlayer();
-        fv = stepCamera(null, loco, { type: 'reset' });
-        paintCameraMode();
+        fv = stepCamera(null, loco, { type: 'reset', preset: cameraPreset, aspect: W && H ? W / H : 0 });
         stage.classList.add('court-3d');
         if (!stage.hasAttribute('tabindex')) stage.setAttribute('tabindex', '0');
         try { for (const part of (hooks.screenParts ? hooks.screenParts() : [])) screen.adopt(part.el, part.slot); } catch (e) {}
@@ -836,7 +802,16 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             if (b && e.detail > 0 && screen.root.contains(b)) { try { b.blur(); stage.focus({ preventScroll: true }); } catch (err) {} }
         });
         listen(document, 'keydown', onKeyDown);
-        listen(document, 'keyup', onKeyUp);
+        listen(document, 'keyup', onKeyUp, { capture: true });
+        listen(document, 'focusin', e => {
+            // A chat field or dialog can take focus without blurring the window.
+            if (moveKeys.size || fadeKeys.size) {
+                if (typing(e) || !gameActive() || dialogOpen()) {
+                    clearKeys();
+                    if (!flow.attempt) loco.halt();
+                }
+            }
+        });
         listen(document, 'pointerdown', e => { lastPointerIn = !!(e.target && stage.contains(e.target)); }, { capture: true });
         listen(document, 'visibilitychange', () => { focusLost('hidden'); if (document.hidden) stopLoop(); else { draw(); startLoop(); } });
         listen(window, 'blur', () => focusLost('blur'));
@@ -855,6 +830,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         if (!three) return;
         if (prankFx) { prankFx.dispose(); prankFx = null; }            // Phase 18: its pool lives in this scene
         const t = three; three = null;
+        occluders.clear(); occlScene = occlModel = null; occlT = 0;
         if (player) t.scene.remove(player.group);   // the rig outlives a quality rebuild
         t.dispose();
         for (const el of [t.canvas, t.arc, t.chip, t.label, t.bannerEl, t.offEl]) if (el.parentNode) el.parentNode.removeChild(el);
@@ -862,7 +838,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
     function dispose() {
         if (!mounted) return;
         mounted = false; stopLoop();
-        clearKeys(); camPtrs.clear(); freeTouch = false; screen.setFreeView(false);
+        clearKeys();
         endAttempt(); meter.hide(); meter.clearFeedback(); touch.setShown(false);
         lc.resolveNow('cancelled'); flow.invalidateRelease();     // nothing of this court can report after it is gone
         if (cac) cac.abort(); cac = null; canvasListeners = 0;
@@ -877,7 +853,6 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         abortPrank('closed'); roo.dispose(); if (prankFx) { prankFx.dispose(); prankFx = null; }
         if (shooterState !== 'error') shooterState = 'idle';
         detachedMode = fv.mode; fv = null;
-        screen.setCredit(null);
         screen.setLoading(null);
         screen.unmount();                                   // exits only a fullscreen it entered; page controls go back
         stage.classList.remove('court-3d', 'dragging');
@@ -953,7 +928,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             const s = player;
             const out = { state: shooterState, error: shooterError, url: shooterUrl || SHOOTER_URL, bytes: shooterBytes, loads: shooterLoads,
                           inScene: !!(s && three && s.group.parent === three.scene), visible: !!(s && s.group.visible),
-                          credit: !!(screen.creditEl && !screen.creditEl.hidden), category: flow.shotPos.category,
+                          credit: !!screen.creditsEl, category: flow.shotPos.category,
                           style: { chosen: flow.shotStyle, locked: flow.lockedStyle, offered: styleOffered() } };
             if (s) {
                 const p = n => { const v = s.boneWorld(n); return v ? { x: v.x, y: v.y, z: v.z } : null; };
@@ -1041,6 +1016,27 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
         get contacts() { return contacts.slice(); },
         debug: {
             hold(on) { held = on === true; if (!held) startLoop(); },
+            /** Phase 21.1: the see-through poles (names of the candidates, and the ones faded now) */
+            seeThrough(on) { occlOn = on !== false; draw(); return occlOn; },
+            occluders(probe) {
+                const out = { candidates: occluders.candidates, faded: occluders.faded };
+                if (probe && three) {                                    // every mesh on the camera -> head line
+                    const e = three.camera.position, hd = player ? player.boneWorld('head', new THREE.Vector3()) : new THREE.Vector3(loco.x, 1.7, loco.z);
+                    const d = hd.clone().sub(e), len = d.length(), rc = new THREE.Raycaster(e.clone(), d.normalize(), 0, len);
+                    out.eye = { x: +e.x.toFixed(2), y: +e.y.toFixed(2), z: +e.z.toFixed(2) };
+                    rc.camera = three.camera;                            // sprites need it
+                    if (Array.isArray(probe)) {                          // [[ndcX, ndcY], ...]: what each screen point sees
+                        out.screen = probe.map(([nx, ny]) => { const r2 = new THREE.Raycaster(); r2.camera = three.camera; r2.setFromCamera(new THREE.Vector2(nx, ny), three.camera);
+                            const h = r2.intersectObject(three.scene, true).filter(q => q.object.visible)[0];
+                            if (!h) return null; const bb = new THREE.Box3().setFromObject(h.object), sz = bb.getSize(new THREE.Vector3());
+                            return { at: [nx, ny], name: h.object.name || h.object.type, parent: h.object.parent && h.object.parent.name, dist: +h.distance.toFixed(2),
+                                     size: sz.toArray().map(v => +v.toFixed(2)), min: bb.min.toArray().map(v => +v.toFixed(1)) }; });
+                    }
+                    out.hits = rc.intersectObject(three.scene, true).filter(h => h.object.visible).slice(0, 8)
+                        .map(h => ({ name: h.object.name || h.object.type, dist: +h.distance.toFixed(2), skinned: !!h.object.isSkinnedMesh }));
+                }
+                return out;
+            },
             advance(dt) { let left = dt; while (left > 1e-9) { const h = Math.min(left, 1 / 60); update(h); left -= h; } draw(); return lc.state ? { t: lc.state.t, p: { ...lc.state.p } } : null; },
             drawnBall() { const b = ballWorld(); return { x: b.x, y: b.y, z: b.z }; },
             /** Phase 19: a whole timed shot ({ offsetMs, style, auto, overcharge, untilRelease }) */
@@ -1068,18 +1064,16 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
             for (let i = 0; i < 400 && !res; i++) t.frame(1 / 50);
             return { made: !!(res && res.made), kind: res && res.kind, contacts: cs };
         },
-        get freeView() { return fv ? { eye: { ...fv.eye }, yaw: fv.yaw, pitch: fv.pitch, mode: fv.mode } : null; },
-        setFreeView(onOff) { setFreeView(onOff); },
+        get cameraPreset() { return cameraPreset; },
+        setCameraPreset(preset) { return setCameraPreset(preset); },
         get shotStyle() { return { chosen: flow.shotStyle, locked: flow.lockedStyle, offered: styleOffered() }; },
         get prank() { return prank ? { id: prank.id, t: prank.t, from: prank.from, phase: prankPhase(prank.t, prank.rooFor).phase, burst: prank.burst,
                                         roo: roo.visible, audio: prank.audio, rooFor: prank.rooFor } : null; },
         get prankStats() { return { count: pranks, fxActive: !!(prankFx && prankFx.active), rooVisible: roo.visible, bubble: roo.bubble.textContent }; },
-        get cameraMode() { return { fullscreen: fsCam, freeView: fsCam || freeTouch, by: fvBy, keys: [...camKeys], moving: !!(fv && fv.moving), touch: touchy(), mode: fv ? fv.mode : detachedMode }; },
+        get cameraMode() { return { fullscreen: !!screen.fullscreen, moving: !!(fv && fv.moving), touch: touchy(), mode: fv ? fv.mode : detachedMode, preset: cameraPreset }; },
         get cancels() { return flow.cancels; },
         cancelShot(why) { return cancelShot(why || 'api'); },
         get windup() { const at = flow.attempt; return at ? { id: at.id, t: at.clock.t, fired: at.fired, releaseTime: at.plan.release, tFire: at.clock.firedAt, releaseId: at.releaseId, point: at.point } : null; },
-        setFreeViewPose(eye, target) { if (!fv) return false; fv = stepCamera(fv, loco, { type: 'pose', eye, target }); draw(); startLoop(); return true; },
-        toShooter() { toShooter(); },
         refreshHint() { paintHint(); paintDebug(); },
         get inputLog() { return inputLog.slice(); },
         view: () => (fv ? { eye: { ...fv.eye }, target: { ...fv.target }, fovDeg: fv.fovDeg } : null),
@@ -1108,7 +1102,7 @@ export function createImmersiveCourt({ stage, canvas2d, hooks, firstReleaseId, q
                             lowest: (() => { let m = Infinity; const X = three.netSim.positions; for (let i = 1; i < X.length; i += 3) m = Math.min(m, X[i]); return m; })() },
                      rimTilt: wobble.tilt, shadows: three.renderer.shadowMap.enabled, shadowMap: three.q.shadowMap,
                      ballMap: three.tex.ball.image ? [three.tex.ball.image.width, three.tex.ball.image.height] : null, ballBump: !!three.tex.ballBump,
-                     viewEye: fv ? { ...fv.eye } : null, freeView: fsCam || freeTouch, player: { x: loco.x, z: loco.z },
+                     viewEye: fv ? { ...fv.eye } : null, cameraPreset, player: { x: loco.x, z: loco.z },
                      W, H };
         }
     };

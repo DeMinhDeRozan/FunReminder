@@ -5,11 +5,11 @@
  *   - never in the first `warmup` completed attempts of the session,
  *   - at least `cooldown` completed attempts after the last prank,
  *   - at most `maxPerSession` pranks,
- *   - `probability` per eligible roll (1.5 %).
- * Eligibility (Free Play only, manual input, not in a tour, Roo's pranks on) is the controller's; this only counts.
+ *   - the current run of makes increases the probability up to the cap.
+ * Eligibility (3D Free Play only, manual input, outside tours) belongs to the controller.
  * forceNext() (development / tests) makes the next eligible roll a prank whatever the counters say.
  */
-export const PRANK = Object.freeze({ probability: 0.015, warmup: 10, cooldown: 30, maxPerSession: 2 });
+export const PRANK = Object.freeze({ base: 0.015, perMake: 0.012, cap: 0.08, warmup: 5, cooldown: 8, maxPerSession: 6 });
 
 export function createPrankDice(o = {}) {
     const random = typeof o.random === 'function' ? o.random : () => 1;   // no source given: never by chance (forced only)
@@ -19,13 +19,14 @@ export function createPrankDice(o = {}) {
         /** a real release happened (any kind: manual, auto, assisted) */
         attemptCompleted() { attempts++; },
         /** one eligible manual attempt is starting: true = it becomes the prank (the attempt is then not thrown) */
-        roll() {
+        roll(streak = 0) {
             if (forced) { forced = false; count++; last = attempts; return true; }
             if (count >= cfg.maxPerSession) return false;
             if (attempts < cfg.warmup) return false;
             if (attempts - last < cfg.cooldown) return false;
             rolls++;
-            if (random() >= cfg.probability) return false;
+            const chance = Math.min(cfg.cap, cfg.base + cfg.perMake * Math.max(0, streak));
+            if (random() >= chance) return false;
             count++; last = attempts;
             return true;
         },

@@ -13,7 +13,7 @@ import { PICKUP } from '../classic/court2d.js';
 import { clipForCategory } from './shooterMotion.js';
 import { createLocomotion, headingToRim } from './playerMotion.js';
 import { planDrive, planShot, createShotClock, evaluateRelease, chooseTurn, launchError } from './shotTiming.js';
-import { classifyShot, faceAtPress, rearRimAtPress } from './shotZone.js';
+import { classifyShot, faceAtPress } from './shotZone.js';
 import { shotVelocity } from './shotError.js';
 import { DRIVE, MOVE, FORM_F } from './shotTuning.js';
 
@@ -29,6 +29,12 @@ export function createShotFlow(deps) {
     let shotPos = pos, release = pos.release;
     let state = 'idle';
     let currentRelease = 0, autoShot = false, missT = -1, alpha = 0;
+    // A mode-local run across spots, independent of the stored per-spot stats.
+    let makeStreak = 0;
+    lc.on('shot:result', p => {
+        if (p.releaseId !== currentRelease || p.reason === 'cancelled' || p.reason === 'superseded') return;
+        makeStreak = p.made ? makeStreak + 1 : 0;
+    });
     let ret = null, lastFloorSpot = null;
     let moving = null, hoopTime = 0, hoopAcc = 0, flightTrack = null;
     const loco = createLocomotion({ x: pos.spot.x, z: pos.spot.z });
@@ -55,6 +61,7 @@ export function createShotFlow(deps) {
         moving.pose(world, hoopTime);
     }
     function setMovingHoop(on) {
+        makeStreak = 0;  // the controller calls this on every mode change
         lc.resolveNow('cancelled'); currentRelease = -1; flightTrack = null;
         if (on) { hoopTime = 0; hoopAcc = 0; makeHoop(); }
         else { moving = null; hoopTime = 0; restoreHoopWorld(world); }
@@ -133,10 +140,9 @@ export function createShotFlow(deps) {
         const zone = classifyShot(spot, { speed: loco.speed, style: requested });
         const a = requested === 'faceaway' ? { anim: 'faceaway' } : animFor(zone.category, requested);
         const style = a.anim === 'faceaway' || a.anim === 'fadeaway' ? a.anim : 'normal';
-        const turn = a.anim !== 'fadeaway' ? null : eye && rearRimAtPress(eye, loco.heading, rim)
-            ? chooseTurn(loco.heading, toB, spot.z) : { sign: 1, amount: 0 };
+        const turn = a.anim === 'fadeaway' ? chooseTurn(loco.heading, toB, spot.z) : null;
         const assist = aimCorrection && difficultyId !== 'realistic';
-        const options = { anim: a.anim, speed: loco.speed, distance: zone.distance, category: zone.category, turn, face,
+        const options = { anim: a.anim, manual: !auto, speed: loco.speed, distance: zone.distance, category: zone.category, turn, face,
                           clipRelease: a.release, clipDuration: a.duration, difficultyId, assist };
         const drive = styleOffered() && planDrive(options, { ...spot, heading: loco.heading, speed: loco.speed },
             deps.player.measureDrive, moving && hoopTrack(moving, hoopTime));
@@ -156,14 +162,18 @@ export function createShotFlow(deps) {
                 trace('faceaway stand-in: turnaround fadeaway, lean ' + plan.face.lean + ' (' + plan.face.leanBy + ')');
             }
             deps.player.beginShot(motion, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, toBasket: toB, clipName: a.clip,
-                                     releaseTime: a.release, category: zone.category, distance: zone.distance,
+                                     releaseTime: a.release, category: zone.category, distance: zone.distance, rim,
                                      brake: plan.fade && plan.fade.brake > 0 ? 1 : 0 });
         }
         trace('press #' + attempt.id + ' ' + plan.anim + ' ' + zone.category + ' ' + zone.distance.toFixed(2) + ' m, ' + plan.gait +
               ', window ' + plan.windowMs.toFixed(0) + ' ms' + (auto ? ' (auto)' : ''));
         // Phase 18: one prank roll per manual attempt, before anything is released (Enter / Shoot for me never roll)
-        if (!auto && rollPrank()) { attempt.prank = true; startPrank('press'); return true; }
-        if (auto) { attempt.clock.releaseAuto(); setState('windup'); }
+        if (!auto && rollPrank(makeStreak)) { attempt.prank = true; startPrank('press'); return true; }
+        if (auto) {
+            if (plan.anim === 'dunk') deps.player.setDriveOutcome?.('make');
+            attempt.clock.releaseAuto();
+            setState('windup');
+        }
         else {
             meter.start(plan);
             setState('drag');
@@ -182,6 +192,10 @@ export function createShotFlow(deps) {
     }
     function applyRelease(at, t, why) {
         at.ev = evaluateRelease(at.plan, t);
+        if (at.plan.anim === 'dunk') {
+            at.rimOut = !at.ev.excellent || at.ev.overcharged || why === 'overcharge';
+            deps.player.setDriveOutcome?.(at.rimOut ? 'rimOut' : 'make');
+        }
         at.clock.release(at.ev.t);
         meter.set(at.plan, at.ev.t); meter.result(at.ev);
         trace('up #' + at.id + ' ' + at.ev.label + ' (' + (at.ev.offsetMs >= 0 ? '+' : '') + at.ev.offsetMs.toFixed(0) + ' ms of ±' + (at.plan.windowMs / 2).toFixed(0) + ')' + (why ? ' [' + why + ']' : ''));
@@ -198,11 +212,22 @@ export function createShotFlow(deps) {
         const zone = classifyShot(spot, { speed: at.speed0, style: at.style });
         const posNow = dynamicPosition(spot, zone.category, P, zone.zoneId);
         shotPos = posNow; release = posNow.release; at.zone = zone; at.point = P;
-        if (at.plan.drive) at.contact = deps.player.shotInfo.drive.contact;
+        const drive = at.plan.drive && deps.player.shotInfo.drive;
+        if (drive) at.contact = drive.contact;
         if (at.plan.anim === 'dunk') {
-            // The live pose is authoritative even if the hoop has moved away. Never solve,
-            // reposition or redirect the ball to compensate for a missed contact.
-            at.releaseId = shoot(at.contact.velocity, { auto: at.auto, assistUsed: at.auto, finish: 'dunk' }, P);
+            // The hand supplies the release point. Aim down at the outer shoulder
+            // of the tube, leaving the rebound entirely to the contact solver.
+            let velocity = at.contact.velocity;
+            if (at.rimOut) {
+                const rim = at.plan.drive.rim;
+                const target = drive.rimOutBall;
+                const dx = target.x - rim.centre.x, dz = target.z - rim.centre.z;
+                const scale = rim.majorRadius / Math.hypot(dx, dz);
+                const time = (target.y - rim.centre.y) / DRIVE.rimOutSpeed;
+                velocity = { x: (rim.centre.x + dx * scale - P.x) / time, y: -DRIVE.rimOutSpeed,
+                             z: (rim.centre.z + dz * scale - P.z) / time };
+            }
+            at.releaseId = shoot(velocity, { auto: at.auto, assistUsed: at.auto, finish: at.rimOut ? 'rim_out' : 'dunk' }, P);
             return;
         }
         const layup = at.plan.anim === 'layup';
@@ -221,9 +246,10 @@ export function createShotFlow(deps) {
               at.clock.firedAt.toFixed(3) + ' s · n ' + n.toFixed(2) + (assistUsed && !at.auto ? ' assisted' : ''));
     }
     function shoot(velocity, meta, point) {
-        const angularVelocity = meta.finish === 'dunk' ? { x: 0, y: 0, z: 0 } : releaseSpin(velocity);
+        const dunk = meta.finish === 'dunk' || meta.finish === 'rim_out';
+        const angularVelocity = dunk ? { x: 0, y: 0, z: 0 } : releaseSpin(velocity);
         const hoop = moving ? hoopTrack(moving, hoopTime) : undefined;
-        const style = meta.finish || (attempt?.plan.face ? 'face' : attempt?.plan.fade ? 'fade' : 'jump');
+        const style = dunk ? 'dunk' : meta.finish || (attempt?.plan.face ? 'face' : attempt?.plan.fade ? 'fade' : 'jump');
         const id = lc.release({ position: shotPos, point: point || release, velocity, angularVelocity,
                                 style, finish: meta.finish, assistUsed: meta.assistUsed === true, hoop });
         flightTrack = hoop || null; hoopAcc = 0; deps.clearBanner();
@@ -239,7 +265,8 @@ export function createShotFlow(deps) {
         if (!attempt) return;
         if (attempt.prank) lockedStyle = null;
         if (attempt.plan.drive && attempt.takeoff && !attempt.fired) lc.cancelTakeoff(attempt.id);
-        if ((attempt.plan.drive || attempt.plan.face) && !attempt.prank) loco.halt();
+        // 21.1: a shot that ends with no movement input leaves the player standing (no leftover glide of any kind)
+        if (((attempt.plan.drive || attempt.plan.face) && !attempt.prank) || !(moveInput().dir)) loco.halt();
         attempt = null; meter.hide();
         if (deps.player && deps.player.inShot) deps.player.endShot();
     }
@@ -317,7 +344,9 @@ export function createShotFlow(deps) {
                 // what the release will be judged on); the debug / test path uses the game clock
                 const heldT = at.wall && !isHeld() ? (performance.now() - at.stamp) / 1000 : at.clock.t;
                 // overcharge: Space still down when the indicator reaches the top
-                if (!at.ev && !at.auto && heldT >= plan.tFill) applyRelease(at, plan.tFill, 'overcharge');
+                if (!at.ev && !at.auto && (heldT >= plan.tFill || (plan.anim === 'dunk' && at.clock.t + dt >= plan.release))) {
+                    applyRelease(at, plan.tFill, 'overcharge');
+                }
                 const r = at.clock.step(dt), a = at.clock.a;
                 if (!at.fired && !at.ev && !at.auto) meter.set(plan, heldT);
                 const takeoffAt = plan.drive?.takeoff ?? plan.face?.timeline.takeoff ?? plan.fade?.takeoff ??
@@ -329,7 +358,9 @@ export function createShotFlow(deps) {
                 }
                 // the body: Form F keeps the momentum and turns to the basket; the fadeaway brakes (running) and the
                 // rig moves it (pivot, drift back); a long clip carries its own root motion
-                if (plan.anim === 'formF') loco.step(dt, null, { locked: true, bleed: MOVE.shotGlideRate, face: a < FORM_F.takeoff ? at.toB : undefined });
+                // 21.1 (DeMinh: "after the shot the player moves by himself"): the jump keeps its momentum in the air,
+                // but once the feet are down (takeoff + the longest air time) the glide stops fast instead of sliding
+                if (plan.anim === 'formF') loco.step(dt, null, { locked: true, bleed: a < FORM_F.takeoff + FORM_F.airTime.deep + FORM_F.moveAir ? MOVE.shotGlideRate : MOVE.landBleed, face: a < FORM_F.takeoff ? at.toB : undefined });
                 else if (plan.anim === 'fadeaway') { if (!deps.player || !deps.player.shotInfo.pivot) loco.step(dt, null, { locked: true, bleed: a < plan.fade.brake ? 9 : 4 }); }
                 else if (plan.anim === 'clip' && a < 0.6) loco.step(dt, null, { locked: true, bleed: 6, face: at.toB });
                 if (r.released) {
@@ -345,8 +376,11 @@ export function createShotFlow(deps) {
                     deps.player.shotFrame(at.clock.a, dt, { x: loco.x, z: loco.z, heading: loco.heading });
                     if (plan.anim !== 'formF') loco.sync(deps.player.group.position.x, deps.player.group.position.z, deps.player.group.rotation.y);
                 }
-                const inp = at.fired ? moveInput() : null;
-                if (at.clock.a >= plan.end - 0.02 || (at.fired && at.clock.a > (plan.drive ? plan.drive.land : plan.release + 0.55) && inp && inp.dir)) endAttempt();
+                // Keep the airborne shot intact. At ground contact stop carrying the
+                // approach velocity and let live input interrupt the follow-through.
+                const landed = at.fired && (deps.player?.landed ?? (a >= plan.release + 0.55));
+                if (landed && !at.landed) { at.landed = true; loco.halt(); }
+                if (a >= plan.end - 0.02 || (landed && moveInput().dir)) endAttempt();
             } else {                                                   // Roo's prank: the player gathers the ball and holds it
                 if (at.clock.a < 0.3) at.clock.step(dt);
                 loco.step(dt, null, { locked: true, bleed: 9 });
@@ -355,17 +389,20 @@ export function createShotFlow(deps) {
             if (attempt) return;
         }
         const inp = moveInput();
-        loco.step(dt, state === 'prank' ? null : inp.dir, { sprint: inp.sprint, analog: inp.analog });
+        loco.step(dt, inp.dir, { sprint: inp.sprint, analog: inp.analog });
         if (deps.player) deps.player.locomotion(dt, { x: loco.x, z: loco.z, heading: loco.heading, speed: loco.speed, hasBall: holds() });
     }
 
     function stepShot(dt) {
+        const fx = Math.min(dt, 0.1);
         if (moving && !hooks.reduced() && !flightTrack) {
-            hoopAcc += Math.min(dt, 0.25);
+            // A dunk leaves the hand partway through the contact frame. The
+            // moving collider must reach that same instant, even at low FPS.
+            const dunk = attempt?.plan.anim === 'dunk' && !attempt.prank && !attempt.fired;
+            hoopAcc += dunk ? Math.min(fx, attempt.plan.release - attempt.clock.a) : Math.min(dt, 0.25);
             const n = Math.floor(hoopAcc / lc.stepper.dt + 1e-9);
             if (n > 0) { hoopTime += n * lc.stepper.dt; hoopAcc -= n * lc.stepper.dt; moving.pose(world, hoopTime); }
         }
-        const fx = Math.min(dt, 0.1);
         deps.stepBanner(fx);
         if (state === 'fly' || state === 'scored') {
             const r = lc.frame(dt); alpha = r.alpha;

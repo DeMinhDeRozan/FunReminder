@@ -35,7 +35,7 @@ export function faceLevel(distance) {
     return ramp(LINES.threePointRadius + FACE.arcBuffer) + ramp(ZONES.logoFrom - FACE.ramp);
 }
 
-// Both shot styles use the eye angle. Only automatic faceaways have a range limit.
+// Automatic faceaways use the eye angle. A manual fade squares the body to the rim directly.
 export function rearRimAtPress(eye, heading, rim) {
     const dx = rim.x - eye.x, dz = rim.z - eye.z;
     const facing = dx || dz ? Math.atan2(dx, dz) : heading;

@@ -55,6 +55,7 @@ export function attachShotEvents(lc, sink, opts = {}) {
     const offs = [];
     let batch = null;
     const push = e => { if (batch) batch.push(e); else sink.events([e]); };
+    offs.push(lc.on('ball:dribble', p => sink.dribble?.(p.speed)));
     // Takeoff is an attempt, not a release. It can still be cancelled.
     offs.push(lc.on('shot:takeoff', p => sink.takeoff?.(p)));
     offs.push(lc.on('shot:takeoff-cancel', p => sink.cancelTakeoff?.(p)));
@@ -63,7 +64,7 @@ export function attachShotEvents(lc, sink, opts = {}) {
         const point = st ? { x: st.p.x, y: st.p.y, z: st.p.z } : null;
         const trace = opts.predict === false ? [] : predictTrace(lc);
         sink.release({ ballId: p.releaseId, trace, point, positionId: p.positionId,
-                       category: p.finish || shotCategory({ category: pos && pos.category, point }) });
+                       category: p.finish ? p.style : shotCategory({ category: pos && pos.category, point }) });
     }));
     offs.push(lc.on('frame:begin', p => { batch = []; sink.frame(p.releaseId, p.t0); }));
     offs.push(lc.on('frame:end', () => { const b = batch; batch = null; if (b && b.length) sink.events(b); }));

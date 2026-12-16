@@ -88,8 +88,11 @@ export function mountShell(order) {
         if (!p) return;
         // an entry with an action opens its own overlay instead of a panel
         rail.appendChild(h('button', {
+            // the accessible name is the visible label; the longer title is the tooltip. An
+            // aria-label of p.title made "Events" read as "Countdowns" and "Guide" as
+            // "How it works" (WCAG 2.5.3, label in name).
             class: 'fr-rail-btn' + (p.desk ? ' fr-desk' : ''), type: 'button', dataset: { panel: id }, title: p.title,
-            'aria-label': p.title, onclick: e => (p.action ? p.action(id, e.currentTarget) : current === id ? closePanel() : openPanel(id))
+            'aria-label': p.short || p.title, onclick: e => (p.action ? p.action(id, e.currentTarget) : current === id ? closePanel() : openPanel(id))
         }, iconEl(p.icon), h('span', { class: 'fr-rail-label' }, p.short || p.title)));
     });
     railAnchor = null;
@@ -97,7 +100,7 @@ export function mountShell(order) {
     document.body.classList.add('fr-has-rail');
 
     scrim = h('div', { class: 'fr-scrim', onclick: closePanel });
-    sheetTitle = h('h2', { class: 'fr-sheet-title', id: 'frSheetTitle' });
+    sheetTitle = h('h2', { class: 'fr-sheet-title', id: 'frSheetTitle', tabindex: '-1' });
     sheetBody = h('div', { class: 'fr-sheet-body' });
     sheet = h('section', { class: 'fr-sheet', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'frSheetTitle', 'aria-hidden': 'true' },
         h('header', { class: 'fr-sheet-head' }, sheetTitle,
@@ -130,6 +133,9 @@ export function openPanel(id) {
     requestAnimationFrame(() => {
         const f = sheetBody.querySelector('[autofocus], input[type="text"], input[type="search"], textarea');
         if (f && !matchMedia('(pointer: coarse)').matches) f.focus({ preventScroll: true });
+        // no text field (Focus, Settings): land on the sheet's title, so Tab continues inside the
+        // sheet instead of back down the rail
+        else if (!f && document.activeElement?.closest?.('.fr-rail')) sheetTitle.focus({ preventScroll: true });
     });
 }
 

@@ -440,6 +440,46 @@
    "enabled": true,
    "duration": 2.72,
    "bytes": 239948
+  },
+  {
+   "id": "troll_new",
+   "file": "commentary/troll_new.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.96,
+   "bytes": 261116
+  },
+  {
+   "id": "any_failed",
+   "file": "commentary/any_failed.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.4,
+   "bytes": 211724
+  },
+  {
+   "id": "airball_4",
+   "file": "commentary/airball_4.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 3.68,
+   "bytes": 324620
+  },
+  {
+   "id": "airball_3",
+   "file": "commentary/airball_3.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 2.08,
+   "bytes": 183500
+  },
+  {
+   "id": "airball_2",
+   "file": "commentary/airball_2.wav",
+   "bus": "commentary",
+   "enabled": true,
+   "duration": 4.16,
+   "bytes": 366956
   }
  ],
  "pools": {
@@ -449,7 +489,8 @@
    "failed_shot_big_smoke",
    "failed_shot__big_smoke_2",
    "failed_shot_joke_1",
-   "failed_shot_joke_2"
+   "failed_shot_joke_2",
+   "any_failed"
   ]
  },
  "commentary": {
@@ -792,6 +833,71 @@
     "delay": "now",
     "group": "dunk",
     "version": 5
+   },
+   {
+    "id": "troll_new",
+    "trigger": "prank",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "now",
+    "group": "troll_new"
+   },
+   {
+    "id": "any_failed",
+    "trigger": "miss",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "any_failed"
+   },
+   {
+    "id": "airball_4",
+    "trigger": "air_ball",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "airball_4"
+   },
+   {
+    "id": "airball_3",
+    "trigger": "air_ball",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "airball_3"
+   },
+   {
+    "id": "airball_2",
+    "trigger": "air_ball",
+    "categories": [
+     "free_throw",
+     "two",
+     "three",
+     "logo",
+     "full_court"
+    ],
+    "delay": "late",
+    "group": "airball_2"
    }
   ],
   "versions": {

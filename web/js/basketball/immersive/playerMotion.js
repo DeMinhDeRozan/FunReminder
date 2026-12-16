@@ -4,8 +4,8 @@
  * exponential of dt). After the reference page's drive(): the body has a heading and a speed along it; the input
  * direction is relative to the camera's horizontal look (W = away from the camera), diagonals are normalised (no
  * speed advantage), the speed eases toward walk (1.6 m/s) or sprint (5 m/s, Shift) and the heading turns toward the
- * input, so changes of direction curve naturally instead of snapping. The feet stay inside the court lines (a
- * margin); pushing into a line slides along it and the speed follows what the feet really do (no running on the spot).
+ * input. Travel follows the keys immediately, even while the body finishes its turn. The feet stay inside
+ * the court lines, sliding along a line or stepping in place if the input points straight into it.
  *
  * Heading convention: facing (sin h, cos h) on the floor; Three.js rotation.y = h.
  */
@@ -87,15 +87,20 @@ export function createLocomotion(start) {
             } else {
                 // the exact solution of v' = rate (target - v) over dt (speed AND distance), so 30 or 144 frames per
                 // second walk the same distance
-                const rate = target > s.v ? MOVE.accelRate : MOVE.decelRate, e = Math.exp(-dt * rate), v0 = s.v;
+                const rate = !active ? MOVE.stopRate : target > s.v ? MOVE.accelRate : MOVE.decelRate, e = Math.exp(-dt * rate), v0 = s.v;
                 s.v = target + (v0 - target) * e;
                 let dist = target * dt + (v0 - target) * (1 - e) / rate;
                 if (!active && s.v < MOVE.stopBelow) { s.v = 0; dist = Math.min(dist, v0 * dt); }
-                wx = Math.sin(s.heading) * dist; wz = Math.cos(s.heading) * dist;
+                // Never steer with an old shot heading, or coast in a new direction on key-up.
+                const dx = active ? dir.x : s.vx, dz = active ? dir.z : s.vz;
+                const scale = dist / (Math.hypot(dx, dz) || 1);
+                wx = dx * scale; wz = dz * scale;
             }
             const nx = clamp(s.x + wx, area.minX, area.maxX), nz = clamp(s.z + wz, area.minZ, area.maxZ);
             const want = Math.hypot(wx, wz), got = Math.hypot(nx - s.x, nz - s.z);
-            if (want > 1e-9 && got < want * 0.999) s.v = got / dt;   // against a line: the speed is what the feet do
+            // against a line: with the input still held the player keeps walking / running (along the line, or on the
+            // spot straight into it) and never steps out (21.1, DeMinh); without input the speed is what the feet do
+            if (want > 1e-9 && got < want * 0.999 && !active) s.v = got / dt;
             s.vx = (nx - s.x) / dt; s.vz = (nz - s.z) / dt;
             s.x = nx; s.z = nz;
             return this;

@@ -24,7 +24,7 @@ import * as THREE from '../../vendor/three/0.187.0/three.module.js';
 import { SUPPORT_MODEL } from '../core/colliders.js';
 import { BALL, BACKBOARD, COURT, LINES, RIM } from '../core/courtSpec.js';
 import { QUALITY_LEVELS } from '../core/themes.js';
-import { createNetSim } from './netSim.js';
+import { createNetSim, createHoopShake } from './netSim.js';
 import { placeCourtModel, applyCourtEnv } from './courtModel.js';
 
 const SCENE3D = Object.freeze({ bg: 0x040507, fogNear: 28, fogFar: 82, exposure: 1.08 });
@@ -886,13 +886,15 @@ export function buildScene(level, { gltf, player, reduced = false, env }) {
     );
     retryMark.rotation.x = -Math.PI / 2; retryMark.position.y = 0.007; retryMark.visible = false; scene.add(retryMark);
 
-    // Target hoop support stanchion (behind baseline, textured steel + safety pad wrap)
+    // Target hoop support stanchion (behind baseline, pivoted at floor base y=0 so pole top can vibrate cleanly)
     const sx = COURT.baselineX - SUPPORT_MODEL.behindBaseline;
     const supportMat = new THREE.MeshStandardMaterial({
         color: 0xFFFFFF, map: T.stanchion, roughness: 0.56, metalness: 0.35, envMapIntensity: q.envIntensity * 0.9
     });
-    const support = new THREE.Mesh(new THREE.BoxGeometry(SUPPORT_MODEL.depthX, SUPPORT_MODEL.height, SUPPORT_MODEL.halfWidthZ * 2), supportMat);
-    support.position.set(sx, SUPPORT_MODEL.height / 2, 0);
+    const supportGeo = new THREE.BoxGeometry(SUPPORT_MODEL.depthX, SUPPORT_MODEL.height, SUPPORT_MODEL.halfWidthZ * 2);
+    supportGeo.translate(0, SUPPORT_MODEL.height / 2, 0);
+    const support = new THREE.Mesh(supportGeo, supportMat);
+    support.position.set(sx, 0, 0);
     support.castShadow = q.shadows; support.receiveShadow = q.shadows;
     scene.add(support);
 
@@ -903,22 +905,25 @@ export function buildScene(level, { gltf, player, reduced = false, env }) {
         color: 0xFFFFFF, map: T.board, roughnessMap: T.boardRough,
         roughness: T.boardRough ? 1.0 : 0.28, metalness: 0.08, envMapIntensity: q.envIntensity * 1.1
     });
+    const boardBase = { x: (BACKBOARD.min.x + BACKBOARD.max.x) / 2, y: (BACKBOARD.min.y + BACKBOARD.max.y) / 2, z: (BACKBOARD.min.z + BACKBOARD.max.z) / 2 };
     const board = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), boardMat);
-    board.position.set((BACKBOARD.min.x + BACKBOARD.max.x) / 2, (BACKBOARD.min.y + BACKBOARD.max.y) / 2, (BACKBOARD.min.z + BACKBOARD.max.z) / 2);
+    board.position.set(boardBase.x, boardBase.y, boardBase.z);
     board.castShadow = q.shadows; board.receiveShadow = q.shadows;
     hoop.add(board);
 
     const armMat = new THREE.MeshStandardMaterial({ color: 0x282E36, roughness: 0.42, metalness: 0.65, envMapIntensity: q.envIntensity * 1.1 });
     const armLen = Math.abs(BACKBOARD.min.x - sx);
+    const armBase = { x: (BACKBOARD.min.x + sx) / 2, y: (BACKBOARD.min.y + BACKBOARD.max.y) / 2 };
     const boardToSupport = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.09, 0.09), armMat);
-    boardToSupport.position.set((BACKBOARD.min.x + sx) / 2, (BACKBOARD.min.y + BACKBOARD.max.y) / 2, 0);
+    boardToSupport.position.set(armBase.x, armBase.y, 0);
     boardToSupport.castShadow = q.shadows;
     hoop.add(boardToSupport);
     // Diagonal steel gusset under the arm (strictly behind BACKBOARD.min.x)
     const braceLen = Math.hypot(armLen * 0.85, 0.48);
+    const braceBase = { x: armBase.x, y: armBase.y - 0.26, rotZ: Math.atan2(0.48, armLen * 0.85) };
     const brace = new THREE.Mesh(new THREE.BoxGeometry(braceLen, 0.055, 0.055), armMat);
-    brace.position.set((BACKBOARD.min.x + sx) / 2, (BACKBOARD.min.y + BACKBOARD.max.y) / 2 - 0.26, 0);
-    brace.rotation.z = Math.atan2(0.48, armLen * 0.85);
+    brace.position.set(braceBase.x, braceBase.y, 0);
+    brace.rotation.z = braceBase.rotZ;
     hoop.add(brace);
 
     // Rim pivot, powder-coated breakaway orange rim, bracket + (High) 12 under-rim steel net hooks
@@ -945,8 +950,9 @@ export function buildScene(level, { gltf, player, reduced = false, env }) {
         rimPivot.add(hooksMesh);
     }
 
-    // Net (PBD rope lattice + knots)
-    const netSim = createNetSim({ cols: q.netCols, rows: q.netRows, iters: q.netIters, step: q.netStep, maxSteps: q.netMaxSteps });
+    // Net (PBD rope lattice + knots) and Phase 20D backboard/stanchion vibration
+    const netSim = createNetSim({ cols: q.netCols, rows: q.netRows, iters: q.netIters, step: q.netStep, maxSteps: q.netMaxSteps, whip: q.netWhip });
+    const hoopShake = createHoopShake({ scale: q.hoopShake, pole: q.stanchionShake });
     const ropeMat = new THREE.MeshStandardMaterial({
         color: 0xF7F3EA, map: T.rope, bumpMap: T.rope, bumpScale: 0.75,
         roughness: 0.82, metalness: 0.0, envMapIntensity: q.envIntensity * 0.4
@@ -1075,17 +1081,33 @@ export function buildScene(level, { gltf, player, reduced = false, env }) {
         weatherFx.configure(envState, reducedNow);
     }
 
+    function applyHoopShake() {
+        const bp = hoopShake.boardPitch, bx = hoopShake.boardX, by = hoopShake.boardY, pa = hoopShake.poleAngle;
+        board.position.set(boardBase.x + bx, boardBase.y + by, boardBase.z);
+        board.rotation.z = -bp;
+        boardToSupport.position.set(armBase.x + bx * 0.5, armBase.y + by * 0.5, 0);
+        boardToSupport.rotation.z = -bp * 0.5;
+        brace.position.set(braceBase.x + bx * 0.4, braceBase.y + by * 0.4, 0);
+        brace.rotation.z = braceBase.rotZ - bp * 0.4;
+        support.rotation.z = -pa;
+    }
+
     function update(dt, ctx) {
         if (ctx && typeof ctx.reduced === 'boolean') reducedNow = ctx.reduced;
         if (ctx && ctx.env) setEnv(ctx.env);
         if (reducedNow) {
             weatherFx.step(0, true);
+            if (!hoopShake.resting) { hoopShake.reset(); applyHoopShake(); }
             return;
         }
         const stepDt = clamp(dt || 0, 0, 0.1);
         clockT += stepDt;
         skyRig.tick(clockT);
         weatherFx.step(stepDt, false);
+        const rimTilt = Math.abs(netSim.tilt) > 1e-7 || Math.abs(rimPivot.rotation.z) < 1e-7 ? netSim.tilt : -rimPivot.rotation.z;
+        const wasRest = hoopShake.resting;
+        hoopShake.step(stepDt, rimTilt);
+        if (!wasRest || !hoopShake.resting) applyHoopShake();
     }
 
     const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'aoMap', 'emissiveMap', 'alphaMap', 'envMap'];
@@ -1111,9 +1133,9 @@ export function buildScene(level, { gltf, player, reduced = false, env }) {
         renderer, scene, camera, canvas, ball, shadow, hoop, board, net, knots, netSim, rimPivot, ring,
         rim, dots, spotMark, retryMark, chip, tex: T, arc, label, bannerEl, offEl, offArrow, level, q,
         netBall: null, floor, model: null, modelInfo: null,
-        _floodFx: floodFx, _envState: () => envState,
+        _floodFx: floodFx, _envState: () => envState, hoopShake,
         update,
-        get animating() { return weatherFx.isAnimating(reducedNow); },
+        get animating() { return weatherFx.isAnimating(reducedNow) || (!reducedNow && !hoopShake.resting); },
         setEnv,
         render() { renderer.render(scene, camera); },
         resize(w, h) { renderer.setSize(w, h, false); },

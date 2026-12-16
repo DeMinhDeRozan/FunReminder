@@ -2,12 +2,12 @@
  *
  * ONE timing model shared by the shot meter, the shooting animation and the physics:
  *
- *   planShot()     at the Space press: which motion, its natural release time tIdeal (seconds after the press at
- *                  normal speed), the green window (ms, from distance, style, speed, difficulty), when the meter is
+ *   planShot()     at the Space press: which motion, its meter ideal tIdeal (manual dunks lead the hand release),
+ *                  the green window (ms, from distance, style, speed, difficulty), when the meter is
  *                  full (tFill: holding that long is an overcharged, Very Late release) and the earliest believable
  *                  release (tMin). Running fadeaways include their braking step; walking / standing ones do not.
  *   createShotClock(plan)  the animation's own clock (s of motion). It runs at 1x; while Space is still held close to
- *                  the release pose it eases down (never frozen, never reaching the release); when Space comes up it
+ *                  the release pose non-drives ease down. When Space comes up a timed throw
  *                  plays the rest at a bounded rate so the ball leaves the hands within ~0.03–0.14 s (late) or by
  *                  tMin (very early). The ball is released exactly once, when the clock reaches the release pose.
  *   evaluateRelease(plan, tRelease)  n = (tRelease − tIdeal) / (window / 2) from the input's timestamps (never frame
@@ -23,7 +23,6 @@ import { DRIVE, MOVE, FORM_F, FADE, FACE, METER, WINDOW_MS, MOVE_WINDOW, FADE_WI
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, k) => a + (b - a) * k;
 const smooth = k => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
-const TAU = Math.PI * 2;
 
 /** linear interpolation in a table of [x, y] (sorted by x), clamped at both ends */
 export function interp(table, x) {
@@ -59,21 +58,16 @@ export function windowMs(o) {
 export function gaitOf(speed) { return speed < MOVE.idleBelow ? 'standing' : speed > MOVE.runAbove ? 'running' : 'walking'; }
 
 /**
- * The turn of a turnaround fadeaway: which way and how far (rad) from the body's heading to facing the basket.
- * heading convention: facing (sin h, cos h) on the floor (Three.js rotation.y = h, + is counter-clockwise from above).
- * A shooter on the left side (z > 0) turns clockwise (h decreasing), on the right side counter-clockwise, as the
- * approved turnaround does; outside FADE.minTurnDeg..maxTurnDeg the other way round is tried, else a full spin.
+ * Square up by the short arc even when running across the front of the rim.
+ * Only a straight back-to-basket tie needs the side of the court to pick a pivot.
  * @returns {{ sign: -1|1, amount: number }}
  */
 export function chooseTurn(heading, toBasket, spotZ) {
-    const want = spotZ < -0.5 ? 1 : -1;
-    const mod = a => ((a % TAU) + TAU) % TAU;
-    const amt = s => (s < 0 ? mod(heading - toBasket) : mod(toBasket - heading));
-    const lo = FADE.minTurnDeg * Math.PI / 180, hi = FADE.maxTurnDeg * Math.PI / 180;
-    const a0 = amt(want), a1 = amt(-want);
-    if (a0 >= lo && a0 <= hi) return { sign: want, amount: a0 };
-    if (a1 >= lo && a1 <= hi) return { sign: -want, amount: a1 };
-    return { sign: want, amount: a0 < lo ? a0 + TAU : a0 };      // facing the basket already: a spin
+    const delta = Math.atan2(Math.sin(toBasket - heading), Math.cos(toBasket - heading));
+    const amount = Math.abs(delta);
+    if (amount < 0.001) return { sign: 1, amount: 0 };
+    const tie = Math.PI - amount < 1e-9;
+    return { sign: tie ? (spotZ < -0.5 ? 1 : -1) : (delta < 0 ? -1 : 1), amount };
 }
 
 /**
@@ -148,7 +142,7 @@ export function planDrive(o, ctx, measure, track) {
 /**
  * @param {{ anim: 'formF'|'clip'|'fadeaway'|'faceaway'|'layup'|'dunk', face?: object, drive?: object, style?: string, speed?: number, distance: number, category: string,
  *           clipRelease?: number, clipDuration?: number, turn?: {sign:number, amount:number}, difficultyId?: string,
- *           assist?: boolean }} o
+ *           assist?: boolean, manual?: boolean }} o
  */
 export function planShot(o) {
     const speed = Math.max(0, Number(o.speed) || 0);
@@ -171,10 +165,14 @@ export function planShot(o) {
         tIdeal = FORM_F.release; end = FORM_F.end; tMin = FORM_F.minRelease;
     }
     const win = windowMs({ distance: o.distance, style, speed, difficultyId: o.difficultyId, assist: o.assist });
+    // A manual dunk needs the entire meter (including overcharge) decided
+    // before contact. Leave the rig its last blend interval at full speed.
+    const release = tIdeal;
+    if (o.anim === 'dunk' && o.manual) tIdeal = (release - METER.catchUpMin) * METER.idealFrac;
     const tFill = tIdeal / METER.idealFrac;
     return Object.freeze({ ...(face && { face }), ...(o.drive && { drive: Object.freeze(o.drive) }), anim: o.anim, style, category: o.category, speed, gait: gaitOf(speed), distance: o.distance,
                            tIdeal, tMin, tFill, end, windowMs: win, half: win / 2000, idealFrac: METER.idealFrac,
-                           release: tIdeal, fade: fade && Object.freeze(fade), turn: o.turn ? Object.freeze({ ...o.turn }) : null });
+                           release, fade: fade && Object.freeze(fade), turn: o.turn ? Object.freeze({ ...o.turn }) : null });
 }
 
 /** the meter's fill (0..1) t seconds after the press */
@@ -233,7 +231,7 @@ export function createShotClock(plan) {
     const A = plan.release, Ah = A - METER.holdLead, As = Ah - 0.08;
     let a = 0, t = 0, up = null, rate = 1, fired = false, firedAt = null;
     function heldRate() {
-        if (a < As) return 1;
+        if (plan.drive || a < As) return 1;
         const slow = METER.holdRate * Math.max(0, A - a) / METER.holdLead;
         return lerp(1, Math.min(1, slow), smooth((a - As) / (A - As)));
     }
@@ -244,6 +242,7 @@ export function createShotClock(plan) {
         release(tUp) {
             if (up !== null) return;
             up = Math.max(0, tUp);
+            if (plan.anim === 'dunk') return;  // contact stays on the predicted hoop clock
             const left = Math.max(0, A - a);
             let tp;
             if (up < plan.tIdeal) tp = Math.max(up + Math.max(METER.catchUpMin, left / METER.earlyRate), plan.tMin);
